@@ -117,9 +117,8 @@ let result = try await PicoDocsEngine.applyEdits([
 ```
 
 Notes:
-- **DOCX only** for now. Other formats throw `documentTypeNotSupported`. For them,
-  the lossy fallback is `convert` → edit the Markdown → `write(...)`, which does
-  not keep the original formatting.
+- **Pages** supports exact replacements in the main body of a flat `.pages` ZIP with loose `Index/*.iwa` components. Both strings must be printable ASCII of equal length within a single editable text field. This keeps native style and attachment offsets valid. Editing operates on the supplied file bytes without Pages or an MCP connection. Thumbnails are copied from the original package.
+- The following structural limits apply to **DOCX**.
 - Exact matching limits *where and how much* changes. It does not check that the
   replacement is correct; that stays the caller's job.
 - A batch is all-or-nothing, and its edits may not overlap. An edit is rejected

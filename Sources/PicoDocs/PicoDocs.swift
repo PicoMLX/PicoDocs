@@ -261,7 +261,7 @@ public enum PicoDocsEngine {
     /// but an edit touching it is rejected; hidden and deleted text is left out.
     ///
     /// Throws `PicoDocsError.documentTypeNotSupported` when no editor handles
-    /// the input (only DOCX today).
+    /// the input. The built-in editors support DOCX and the main body of modern flat Pages files.
     public static func editableText(
         for data: Data,
         filename: String? = nil,
