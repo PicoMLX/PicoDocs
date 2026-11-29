@@ -126,7 +126,7 @@ struct OCRTests {
     @Test("Image-only PDF with OCR disabled yields no text")
     func pdfOCRDisabled() async throws {
         let pdf = Self.imageOnlyPDF(Self.makeTextImage("Scanned Invoice Page"))
-        await #expect(throws: PicoDocsError.self) {
+        await #expect(throws: PicoDocsError.emptyDocument) {
             _ = try await PicoDocsEngine.convert(data: pdf, filename: "scan.pdf", enableOCR: false)
         }
     }
@@ -138,9 +138,8 @@ struct OCRTests {
             image: Self.makeTextImage("Scanned Second Page")
         )
         let result = try await PicoDocsEngine.convert(data: pdf, filename: "mixed.pdf")
-        let methods = Set(result.sections.compactMap { $0.metadata["extractionMethod"] })
-        #expect(methods.contains("pdfkit"))
-        #expect(methods.contains("vision-ocr"))
+        #expect(result.sections.map(\.pageRange) == [1...1, 2...2])
+        #expect(result.sections.map { $0.metadata["extractionMethod"] } == ["pdfkit", "vision-ocr"])
         let md = result.markdown()
         #expect(md.localizedCaseInsensitiveContains("Selectable"))
         #expect(md.localizedCaseInsensitiveContains("Scanned"))

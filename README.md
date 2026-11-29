@@ -10,8 +10,8 @@ Designed for chat clients and LLM server applications that utilize Retrieval-Aug
 
 PicoDocs supports and processes a variety of document formats:
 - **File Types**: PDF, ePub, DOCX, XLSX, PPTX, HTML, Markdown, Pages, Keynote, and more.
-- **Export Options**: Convert documents to HTML, Markdown, and JSON formats for LLM compatibility, with embedded and referenced images.
-- **In-place Editing**: Apply an LLM's exact-match find/replace edits to a DOCX or Pages document while keeping its formatting (see [Editing in place](#editing-in-place-llm-findreplace-formatting-preserved)).
+- **Text Output**: Render Markdown, HTML, XML, CSV, or plain text. The structured `ConverterResult` is also `Codable`.
+- **In-place Editing**: Preserve formatting when changing supported DOCX text, Pages body text, and Keynote slide labels.
 - **Content Cleanup**: Utilizes Readability to clean HTML content, enhancing focus on the main content similar to Safari's Reader View.
 - **OCR**: On-device text recognition (Apple Vision) for standalone images and scanned / image-only PDF pages — no model bundle or cloud service. Enabled by default; toggle with `enableOCR`.
 - **Unicode Sanitization** *(opt-in)*: On request (`sanitizeUnicode: true`), cleans extracted text for LLM/RAG use — canonical (NFC) normalization, removal of invisible/control characters (zero-width, bidi, soft hyphen, BOM), and folding of Unicode whitespace/line separators to ASCII — while preserving visible typography (and ZWJ/ZWNJ joiners). Off by default while it post-processes generated Markdown; per-converter integration is planned.
@@ -22,39 +22,41 @@ PicoDocs supports and processes a variety of document formats:
 There are two main steps: fetching and parsing.
 
 ### Fetching
-- Load files from disk or download files from iCloud or the web.
-- Handle complex file structures (e.g., ePub chapters, Excel sheets) by fetching and organizing them as child documents.
-- Support loading all documents within local or iCloud directories as child documents.
+
+Load local files, iCloud files, and HTTP(S) URLs. Directory contents can be fetched as child documents.
 
 ### Parsing
-- Convert original file contents to LLM-readable formats, such as Markdown, HTML, or CSV.
-- PicoDocs can choose the most optimal LLM-readable format for each original file type. For example, Excel sheets will be exported to CSV unless overridden by the developer.
 
-## Supported File Types
+Imports produce ordered sections with source information, such as chapters for EPUB, sheets for Excel and Numbers, and slides for PowerPoint and Keynote. `PicoDocument.parse()` stores Markdown sections in `exportedContent` by default. Pass a format such as `.html` or `.csv` to request a different rendering.
 
-- PDF (with on-device OCR fallback for scanned / image-only pages)
-- ePub
-- DOCX
-- HTML/XHTML
-- XLSX
-- PPTX (one section per slide: title, text, lists, tables, images, speaker notes)
-- Pages and Keynote (iWork '13+)
-- TXT
-- RTF
-- Numbers (one section per sheet, tables as Markdown grids)
-- MD
-- Webloc
-- Images (PNG, JPEG, HEIC, …) via OCR
+## Format support
+
+| Format | Import | Generate a new file | Edit an existing file |
+| --- | --- | --- | --- |
+| DOCX | Yes | Yes | Exact text matches in the main document |
+| XLSX | One section per worksheet | Yes | — |
+| PPTX | Slides, tables, images, and speaker notes | Yes | — |
+| Pages (iWork ’13+) | Yes | — | Limited main-body text replacements |
+| Keynote (iWork ’13+) | Yes | — | Limited slide label replacements |
+| Numbers (iWork ’13+) | Sheets and tables | — | Read-only lookup of supported text cells |
+| RTF | Yes | With AppKit or UIKit | — |
+| PDF | With PDFKit. Scanned pages use Vision where available | — | — |
+| Images | Text recognition with Vision | — | — |
+| EPUB, HTML/XHTML, CSV, Markdown, plain text | Yes | — | — |
+
+The package requires Swift 6.0 and declares macOS 14, iOS 17, tvOS 17, and visionOS 2 as its minimum deployment targets. Platform frameworks determine which converters and writers are available.
 
 ## Installation
 
-To add PicoDocs to your Swift project, use:
+Use the current development branch for the APIs documented below:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/picoMLX/PicoDocs.git", .upToNextMajor(from: "1.0.0"))
+    .package(url: "https://github.com/PicoMLX/PicoDocs.git", branch: "main")
 ]
 ```
+
+Add the `PicoDocs` product to your target's dependencies. The [tags](https://github.com/PicoMLX/PicoDocs/tags) list available versions.
 
 ## Code Example
 
@@ -63,7 +65,7 @@ let url = URL(string: "https://electrek.co/2025/01/14/top-10-best-selling-evs-us
 let doc = PicoDocument(url: url)
 try await doc.fetch()
 try await doc.parse()
-print(doc.exportedContent)
+print(doc.exportedContent?.joined(separator: "\n\n") ?? "")
 ```
 
 ## Exporting (Markdown / LLM output → office files)
@@ -83,17 +85,14 @@ let data = try PicoDocsEngine.write(result, to: .docx)
 ```
 
 Notes:
-- **DOCX/XLSX/PPTX** are written as OOXML (ZIP + XML) on all platforms. **RTF** uses
-  `NSAttributedString` and is available on Apple platforms.
-- **Pages/Keynote** are intentionally not implemented — writing valid iWork files
-  third-party is unsupported (`ExportableFileType.isImplemented == false`); export to
-  DOCX/PPTX and let Pages/Keynote import it instead.
+- **DOCX/XLSX/PPTX** writers generate OOXML (ZIP + XML). **RTF** uses `NSAttributedString` through AppKit or UIKit. RTF title and author metadata require AppKit.
+- To create a document for Pages or Keynote, generate a DOCX or PPTX and open it in the corresponding app.
 - Custom or additional writers can be registered via `DocumentExporterRegistry`,
   mirroring `DocumentConverterRegistry` on the import side.
 
 ## Editing in place (LLM find/replace, formatting preserved)
 
-When an LLM needs to *change* an existing document rather than rewrite it,
+For existing DOCX and Pages documents,
 `PicoDocsEngine.applyEdits(...)` makes surgical edits to the original file. Only
 the matched text changes; styles, images and structure stay as they were. That
 avoids both the lost formatting and the silent rewording you get from "convert
@@ -129,6 +128,17 @@ Notes:
 - For **DOCX**, only `word/document.xml` is rewritten. Every other part of the package is copied
   through byte for byte. Headers, footers, footnotes and text boxes aren't
   editable yet.
+
+### Keynote labels and Numbers lookup
+
+For eligible flat Keynote files with loose `Index/*.iwa` components, `KeynoteTextEditor.textObjects(in:)` lists supported labels with their slide and object IDs. Pass one of those objects and the original file bytes to `replacingText(in:with:in:)`. The editor checks the original label and accepts whole, single-run printable ASCII replacements of equal length. Existing previews are copied.
+
+`NumbersCellReader(data:)` lists tables with their sheet and table IDs. Its `text(sheetID:modelID:row:column:)` method looks up supported inline text using one-based coordinates.
+
+## Migration from 0.1.2
+
+- Add `try` to calls to `PicoDocument.fetch()` and `parse()`. Both methods now propagate errors and set the document status to `.failed`. The `.inProgress(fraction:)` status carries a `Double` between 0 and 1.
+- Replace direct `PDFParser` and `EPUBParser` calls with `PicoDocsEngine.convert(data:filename:)`. Use `ConverterResult` and `DocumentSection` in place of `ParsedDocument`. Implement `DocumentConverter` and register it in `DocumentConverterRegistry` to add a custom converter.
 
 ## Setup for Apps
 
