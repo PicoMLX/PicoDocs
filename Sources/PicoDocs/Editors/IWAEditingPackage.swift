@@ -77,7 +77,7 @@ struct IWAEditingPackage {
             remaining -= data.count
             try output.addEntry(with: entry.path, type: entry.type, uncompressedSize: Int64(data.count),
                                 modificationDate: entry.fileAttributes[.modificationDate] as? Date ?? Date(),
-                                compressionMethod: entry.type == .directory ? .none : .deflate) { position, size in
+                                compressionMethod: entry.isCompressed ? .deflate : .none) { position, size in
                 try Task.checkCancellation()
                 let start = Int(position)
                 return data.subdata(in: start..<min(start + size, data.count))
@@ -96,7 +96,7 @@ struct IWAEditingPackage {
     }
 
     /// Each block contains one literal. This is standard raw Snappy encoding
-    /// inside iWork's framing. The outer ZIP compressor handles repetition.
+    /// inside iWork's framing.
     static func framed(_ stream: [UInt8]) throws -> Data {
         var data = Data()
         for start in stride(from: 0, to: stream.count, by: 65_536) {
