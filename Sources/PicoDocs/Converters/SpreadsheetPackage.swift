@@ -1,0 +1,175 @@
+import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
+import ZIPFoundation
+
+/// Locations of the workbook's cell data. Reads only the OOXML package metadata.
+struct SpreadsheetPackage {
+    struct Sheet: Equatable {
+        let name: String
+        let partPath: String
+    }
+
+    let sheets: [Sheet]
+    let sharedStringsPath: String?
+
+    private static let metadataLimit = 8 * 1024 * 1024
+
+    init(archive: Archive) throws {
+        // PowerPoint uses the same OPC entry identities and bounded ZIP reads.
+        let package = PowerPointPackage(
+            archive: archive, entryLimit: Self.metadataLimit, totalLimit: 2 * Self.metadataLimit
+        )
+        let root = try Self.parse(.relationships, from: "_rels/.rels", in: package)
+        let offices = root.relationships.values.filter { $0.type.hasSuffix("/officeDocument") }
+        guard offices.count == 1, let office = offices.first else { throw PicoDocsError.fileCorrupted }
+        let workbookPath = try office.path(relativeTo: "", in: package)
+        let directory = (workbookPath as NSString).deletingLastPathComponent
+        let workbookName = (workbookPath as NSString).lastPathComponent
+        let prefix = directory.isEmpty ? "" : directory + "/"
+        let links = try Self.parse(.relationships, from: prefix + "_rels/" + workbookName + ".rels", in: package)
+        let workbook = try Self.parse(.workbook, from: workbookPath, in: package)
+
+        sheets = try workbook.sheets.compactMap { reference in
+            try Task.checkCancellation()
+            guard let relationship = links.relationships[reference.id] else { throw PicoDocsError.fileCorrupted }
+            guard relationship.type.hasSuffix("/worksheet") else { return nil }
+            return Sheet(name: reference.name, partPath: try relationship.path(relativeTo: directory, in: package))
+        }
+        let strings = links.relationships.values.filter { $0.type.hasSuffix("/sharedStrings") }
+        guard strings.count <= 1 else { throw PicoDocsError.fileCorrupted }
+        sharedStringsPath = try strings.first?.path(relativeTo: directory, in: package)
+        try package.check()
+    }
+
+    private struct Relationship {
+        let type: String
+        let target: String
+        let mode: String?
+
+        func path(relativeTo directory: String, in package: PowerPointPackage) throws -> String {
+            guard mode == nil || mode == "Internal", target.utf8.count <= 32 * 1024 else {
+                throw PicoDocsError.fileCorrupted
+            }
+            let target = PowerPointConverter.collapsedXMLURI(target)
+            guard !target.isEmpty else { throw PicoDocsError.fileCorrupted }
+            // Preserve encoded part names but reject targets outside the OPC root.
+            var depth = target.hasPrefix("/") ? 0 : directory.split(separator: "/").count
+            for component in target.split(separator: "/") {
+                if component == ".." {
+                    guard depth > 0 else { throw PicoDocsError.fileCorrupted }
+                    depth -= 1
+                } else if component != "." {
+                    depth += 1
+                }
+            }
+            let resolved = PowerPointConverter.resolvePartPath(target, relativeTo: directory)
+            guard let entry = package.entry(resolved), entry.type == .file else { throw PicoDocsError.fileCorrupted }
+            // Future readers can use the exact ZIP name, including percent-triplet case.
+            return entry.path
+        }
+    }
+
+    private enum Metadata {
+        case relationships
+        case workbook
+
+        func acceptsRoot(_ element: String, namespace: String?) -> Bool {
+            switch self {
+            case .relationships:
+                return element == "Relationships" && namespace == "http://schemas.openxmlformats.org/package/2006/relationships"
+            case .workbook:
+                return element == "workbook" && [
+                    "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+                    "http://purl.oclc.org/ooxml/spreadsheetml/main",
+                ].contains(namespace ?? "")
+            }
+        }
+    }
+
+    private static func parse(_ metadata: Metadata, from path: String, in package: PowerPointPackage) throws -> MetadataParser {
+        let data = package.read(path)
+        try package.check()
+        guard let data, PowerPointXML.lexicalPreflight(data) else {
+            try Task.checkCancellation()
+            throw PicoDocsError.fileCorrupted
+        }
+        let delegate = MetadataParser(metadata: metadata)
+        let parser = XMLParser(data: data)
+        parser.shouldProcessNamespaces = true
+        parser.shouldReportNamespacePrefixes = metadata == .workbook
+        parser.shouldResolveExternalEntities = false
+        parser.delegate = delegate
+        let parsed = parser.parse()
+        try Task.checkCancellation()
+        guard parsed, delegate.sawRoot else { throw PicoDocsError.fileCorrupted }
+        return delegate
+    }
+
+    private final class MetadataParser: NSObject, XMLParserDelegate {
+        let metadata: Metadata
+        var relationships: [String: Relationship] = [:]
+        var sheets: [(name: String, id: String)] = []
+        var sawRoot = false
+        private var rootNamespace: String?
+        private var depth = 0
+        private var inSheets = false
+        private var namespaces: [String: [String]] = [:]
+        private var sheetRelationshipIDs: Set<String> = []
+
+        init(metadata: Metadata) { self.metadata = metadata }
+
+        func parser(_ parser: XMLParser, didStartMappingPrefix prefix: String, toURI namespaceURI: String) {
+            namespaces[prefix, default: []].append(namespaceURI)
+        }
+
+        func parser(_ parser: XMLParser, didEndMappingPrefix prefix: String) {
+            namespaces[prefix]?.removeLast()
+            if namespaces[prefix]?.isEmpty == true { namespaces.removeValue(forKey: prefix) }
+        }
+
+        func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String]) {
+            guard depth < 128, !Task.isCancelled else { parser.abortParsing(); return }
+            depth += 1
+            if depth == 1 {
+                sawRoot = metadata.acceptsRoot(element, namespace: namespaceURI)
+                if !sawRoot { parser.abortParsing() }
+                rootNamespace = namespaceURI
+                return
+            }
+            guard namespaceURI == rootNamespace else { return }
+            switch metadata {
+            case .relationships:
+                guard depth == 2, element == "Relationship" else { return }
+                guard let id = attributes["Id"], !id.isEmpty, relationships[id] == nil,
+                      let type = attributes["Type"], let target = attributes["Target"],
+                      relationships.count < 65_536 else {
+                    parser.abortParsing(); return
+                }
+                relationships[id] = Relationship(type: PowerPointConverter.collapsedXMLURI(type),
+                                                 target: target,
+                                                 mode: attributes["TargetMode"])
+            case .workbook:
+                if depth == 2 { inSheets = element == "sheets" }
+                guard depth == 3, inSheets, element == "sheet" else { return }
+                let ids = attributes.filter { key, _ in
+                    guard key.hasSuffix(":id"), let uri = namespaces[String(key.dropLast(3))]?.last else { return false }
+                    return uri == "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                        || uri == "http://purl.oclc.org/ooxml/officeDocument/relationships"
+                }
+                guard let name = attributes["name"], !name.isEmpty, ids.count == 1,
+                      let id = ids.values.first, !id.isEmpty, sheets.count < 65_536,
+                      sheetRelationshipIDs.insert(id).inserted else {
+                    parser.abortParsing(); return
+                }
+                sheets.append((name, id))
+            }
+        }
+
+        func parser(_ parser: XMLParser, didEndElement element: String, namespaceURI: String?, qualifiedName: String?) {
+            if depth == 2 { inSheets = false }
+            depth -= 1
+        }
+    }
+}

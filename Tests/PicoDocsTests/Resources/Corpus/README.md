@@ -1,11 +1,15 @@
 # Third-party test corpus
 
-These fixtures and reference outputs come from the upstream commits below. `CorpusTests.swift` exercises PicoDocs' current import behavior against them.
+These fixtures and reference outputs come from the upstream commits below. `CorpusTests.swift` exercises PicoDocs' current import behavior. `SpreadsheetPackageTests.swift` verifies XLSX package part lookup.
 
 | Fixture | Upstream path | Coverage |
 | --- | --- | --- |
 | `csv-spectrum/*.csv` and `*.json` | `csvs/` and `json/` | Quoting, empty fields, CRLF, embedded newlines, and UTF-8 |
 | `python-pptx/tbl-cell.pptx` | `features/steps/test_files/tbl-cell.pptx` | Grid alignment across merged cells |
+| `poi/xlsx-jdbc.xlsx` | `test-data/spreadsheet/xlsx-jdbc.xlsx` | Absolute workbook target |
+| `poi/SimpleStrict.xlsx` | `test-data/spreadsheet/SimpleStrict.xlsx` | Strict OOXML namespaces |
+| `poi/SimpleMacro.xlsm` | `test-data/spreadsheet/SimpleMacro.xlsm` | Unrelated VBA project relationship |
+| `poi/CustomXMLMappings.xlsx` | `test-data/spreadsheet/CustomXMLMappings.xlsx` | Unrelated custom XML relationship |
 | `tika/testEPUB.epub` | `tika-parser-miscoffice-module` test documents | Chapter spine order, headings, and lists |
 | `readability/dev418.html` | `test/test-pages/dev418/source.html` | Article and section headings |
 
@@ -15,6 +19,8 @@ The three csv-spectrum `*_crlf.csv` fixtures have CRLF line endings, including i
 
 - [csv-spectrum](https://github.com/max-mapper/csv-spectrum/tree/d30e80f8b99d2eecb3778f1d7b9ed1cb425502ec), BSD-2-Clause, Copyright max ogden.
 - [python-pptx](https://github.com/scanny/python-pptx/tree/278b47b1dedd5b46ee84c286e77cdfb0bf4594be), MIT, Copyright (c) 2013 Steve Canny.
+- [Apache POI](https://github.com/apache/poi/tree/b014b071ab8ffe9ec025ae750c52ffdc02eeff27), [Apache License 2.0](LICENSE-Apache-2.0.txt).
+  NOTICE: Apache POI, Copyright 2003–2026 The Apache Software Foundation. This product includes software developed at [The Apache Software Foundation](https://www.apache.org/).
 - [Apache Tika](https://github.com/apache/tika/tree/867344ffd1309b7e751e197b907fb0dcda19c79e), [Apache License 2.0](LICENSE-Apache-2.0.txt).
   NOTICE: Apache Tika, Copyright 2007–2026 The Apache Software Foundation. This product includes software developed at [The Apache Software Foundation](https://www.apache.org/).
 - [Mozilla Readability](https://github.com/mozilla/readability/tree/ab4027a8b37669745016869a37a504727992b2ba), [Apache License 2.0](LICENSE-Apache-2.0.txt).
