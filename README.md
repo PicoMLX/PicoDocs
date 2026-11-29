@@ -48,15 +48,15 @@ The package requires Swift 6.0 and declares macOS 14, iOS 17, tvOS 17, and visio
 
 ## Installation
 
-Use the current development branch for the APIs documented below:
+Add PicoDocs 0.2.0 to your Swift package dependencies:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/PicoMLX/PicoDocs.git", branch: "main")
+    .package(url: "https://github.com/PicoMLX/PicoDocs.git", .upToNextMinor(from: "0.2.0"))
 ]
 ```
 
-Add the `PicoDocs` product to your target's dependencies. The [tags](https://github.com/PicoMLX/PicoDocs/tags) list available versions.
+Add the `PicoDocs` product to your target's dependencies. To try development changes, use `branch: "main"`.
 
 ## Code Example
 
