@@ -21,10 +21,26 @@ struct IWAEditingPackageTests {
         let before = try Archive(data: original, accessMode: .read, pathEncoding: nil)
         let after = try Archive(data: edited, accessMode: .read, pathEncoding: nil)
         #expect(before.map(\.path) == after.map(\.path))
+        #expect(before.map(\.isCompressed) == after.map(\.isCompressed))
         for (source, result) in zip(before, after) where source.path != path {
             #expect(try ZIPEntryReader.read(before, entry: source) == ZIPEntryReader.read(after, entry: result))
         }
         #expect(try IWAEditingPackage(edited).stream(at: path) == stream)
+    }
+
+    @Test func aChangedDeflatedComponentKeepsItsCompressionMethod() throws {
+        let path = "Index/Document.iwa"
+        let bytes = try IWAEditingPackage.framed([1])
+        let original = try Archive(data: Data(), accessMode: .create, pathEncoding: nil)
+        try original.addEntry(with: path, type: .file, uncompressedSize: Int64(bytes.count),
+                              compressionMethod: .deflate) { position, size in
+            bytes.subdata(in: Int(position)..<(Int(position) + size))
+        }
+        let package = try IWAEditingPackage(#require(original.data))
+        let edited = try package.replacingStreams([path: [2]])
+        let after = try Archive(data: edited, accessMode: .read, pathEncoding: nil)
+        #expect(after[path]?.isCompressed == true)
+        #expect(try IWAEditingPackage(edited).stream(at: path) == [2])
     }
 
     @Test func rejectsAmbiguousAndTruncatedArchives() throws {

@@ -32,6 +32,9 @@ public enum PicoDocsError: Error, Hashable {
     /// Two edits in one batch target overlapping text, so the result would
     /// depend on their order.
     case editsOverlap
+    /// A native edit requires the original and replacement to be printable
+    /// ASCII and to have the same length.
+    case editRequiresEqualLengthASCII
     /// The edit touches document structure that can't be changed in place,
     /// either by matching across it or by adding it in the replacement.
     case editCrossesBoundary(kind: EditBoundary)
@@ -79,6 +82,8 @@ extension PicoDocsError: LocalizedError {
             return String(localized: "The text to find appears \(occurrences) times. Include more surrounding text to make it unique, or replace all occurrences.", bundle: .module)
         case .editsOverlap:
             return String(localized: "Two edits change overlapping text. Combine them into one edit.", bundle: .module)
+        case .editRequiresEqualLengthASCII:
+            return String(localized: "Use printable ASCII text of the same length as the original.", bundle: .module)
         case .editCrossesBoundary(let kind):
             switch kind {
             case .paragraph:

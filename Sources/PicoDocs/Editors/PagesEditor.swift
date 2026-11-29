@@ -4,6 +4,7 @@ import Foundation
 /// fit one native text field and preserve its length. Header and footer storage,
 /// tables, and text in auxiliary components are outside the editable snapshot.
 /// Native smart fields (including links and generated dates) are read-only.
+/// Body text with tracked changes is unsupported.
 public struct PagesEditor: DocumentEditor {
     private static let path = "Index/Document.iwa"
 
@@ -61,6 +62,12 @@ private struct Body {
     var smartFields: [Range<Int>] = []
 
     init(fields: [IWAEditWire.Field], stream: [UInt8]) throws {
+        // TSWP stores tracked insertions and deletions separately from the
+        // text they annotate. Reject revisions before exposing that text.
+        for table in fields where table.number == 21 || table.number == 22 {
+            guard table.wireType == 2 else { throw PicoDocsError.fileCorrupted }
+            guard table.value.isEmpty else { throw PicoDocsError.editCrossesBoundary(kind: .trackedChange) }
+        }
         var units = 0
         var bytes = 0
         for field in fields where field.number == 3 {
@@ -100,7 +107,7 @@ private struct Body {
             guard edit.find.utf8.count == edit.replace.utf8.count,
                   edit.find.utf8.allSatisfy({ (32...126).contains($0) }),
                   edit.replace.utf8.allSatisfy({ (32...126).contains($0) }) else {
-                throw PagesEditError.positionChange
+                throw PicoDocsError.editRequiresEqualLengthASCII
             }
             targets.append(contentsOf: matches[index].map { ($0, index) })
         }
@@ -117,7 +124,7 @@ private struct Body {
             let range = target.range
             while run < runs.count && runs[run].units.upperBound <= range.lowerBound { run += 1 }
             guard run < runs.count, range.upperBound <= runs[run].units.upperBound else {
-                throw PagesEditError.crossesRun
+                throw PicoDocsError.editCrossesBoundary(kind: .field)
             }
             while smart < smartFields.count && smartFields[smart].upperBound <= range.lowerBound { smart += 1 }
             if smart < smartFields.count && smartFields[smart].overlaps(range) {
@@ -134,17 +141,5 @@ private struct Body {
             changed = true
         }
         return changed
-    }
-}
-
-private enum PagesEditError: LocalizedError {
-    case positionChange
-    case crossesRun
-
-    var errorDescription: String? {
-        switch self {
-        case .positionChange: "Native Pages text editing supports equal-length replacements of printable ASCII text."
-        case .crossesRun: "The edit crosses a native Pages text field. Edit each field separately."
-        }
     }
 }
