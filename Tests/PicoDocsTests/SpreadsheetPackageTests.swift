@@ -59,6 +59,40 @@ struct SpreadsheetPackageTests {
         #expect(package.sharedStringsPath == "strings.xml")
     }
 
+    @Test(arguments: ["officeDocument", "worksheet", "sharedStrings"])
+    func ignoresForeignRelationshipTypes(_ localName: String) throws {
+        let foreign = """
+        <Relationship Id="extension" Type="https://example.test/relationships/\(localName)" Target="extension.xml"/>
+        """
+        let workbook = """
+        <workbook xmlns="\(Self.workbook)" xmlns:r="\(Self.office)">
+          <sheets>
+            <sheet name="Sheet1" r:id="sheet"/>
+            \(localName == "worksheet" ? #"<sheet name="Extension" r:id="extension"/>"# : "")
+          </sheets>
+        </workbook>
+        """
+        let root = Self.relationships("""
+        <Relationship Id="book" Type="\(Self.office)/officeDocument" Target="book.xml"/>
+        \(localName == "officeDocument" ? foreign : "")
+        """)
+        let links = Self.relationships("""
+        <Relationship Id="sheet" Type="\(Self.office)/worksheet" Target="sheet.xml"/>
+        <Relationship Id="strings" Type="\(Self.office)/sharedStrings" Target="strings.xml"/>
+        \(localName == "officeDocument" ? "" : foreign)
+        """)
+        let package = try Self.open(Self.zip([
+            ("_rels/.rels", root),
+            ("book.xml", workbook),
+            ("_rels/book.xml.rels", links),
+            ("sheet.xml", "<worksheet/>"),
+            ("strings.xml", "<sst/>"),
+            ("extension.xml", "<extension/>"),
+        ]))
+        #expect(package.sheets == [.init(name: "Sheet1", partPath: "sheet.xml")])
+        #expect(package.sharedStringsPath == "strings.xml")
+    }
+
     @Test func rejectsDocumentTypeDeclarations() throws {
         let relationships = Self.relationships("<Relationship Id=\"w\" Type=\"\(Self.office)/officeDocument\" Target=\"book.xml\"/>")
         let workbook = "<workbook xmlns=\"\(Self.workbook)\"><sheets/></workbook>"

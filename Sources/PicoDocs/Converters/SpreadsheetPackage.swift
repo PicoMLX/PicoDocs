@@ -15,6 +15,10 @@ struct SpreadsheetPackage {
     let sharedStringsPath: String?
 
     private static let metadataLimit = 8 * 1024 * 1024
+    private static let officeRelationshipNamespaces = [
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+        "http://purl.oclc.org/ooxml/officeDocument/relationships",
+    ]
 
     init(archive: Archive) throws {
         // PowerPoint uses the same OPC entry identities and bounded ZIP reads.
@@ -22,7 +26,7 @@ struct SpreadsheetPackage {
             archive: archive, entryLimit: Self.metadataLimit, totalLimit: 2 * Self.metadataLimit
         )
         let root = try Self.parse(.relationships, from: "_rels/.rels", in: package)
-        let offices = root.relationships.values.filter { $0.type.hasSuffix("/officeDocument") }
+        let offices = root.relationships.values.filter { $0.isType("officeDocument") }
         guard offices.count == 1, let office = offices.first else { throw PicoDocsError.fileCorrupted }
         let workbookPath = try office.path(relativeTo: "", in: package)
         let directory = (workbookPath as NSString).deletingLastPathComponent
@@ -34,10 +38,10 @@ struct SpreadsheetPackage {
         sheets = try workbook.sheets.compactMap { reference in
             try Task.checkCancellation()
             guard let relationship = links.relationships[reference.id] else { throw PicoDocsError.fileCorrupted }
-            guard relationship.type.hasSuffix("/worksheet") else { return nil }
+            guard relationship.isType("worksheet") else { return nil }
             return Sheet(name: reference.name, partPath: try relationship.path(relativeTo: directory, in: package))
         }
-        let strings = links.relationships.values.filter { $0.type.hasSuffix("/sharedStrings") }
+        let strings = links.relationships.values.filter { $0.isType("sharedStrings") }
         guard strings.count <= 1 else { throw PicoDocsError.fileCorrupted }
         sharedStringsPath = try strings.first?.path(relativeTo: directory, in: package)
         try package.check()
@@ -47,6 +51,10 @@ struct SpreadsheetPackage {
         let type: String
         let target: String
         let mode: String?
+
+        func isType(_ name: String) -> Bool {
+            SpreadsheetPackage.officeRelationshipNamespaces.contains { type == $0 + "/" + name }
+        }
 
         func path(relativeTo directory: String, in package: PowerPointPackage) throws -> String {
             guard mode == nil || mode == "Internal", target.utf8.count <= 32 * 1024 else {
@@ -155,8 +163,7 @@ struct SpreadsheetPackage {
                 guard depth == 3, inSheets, element == "sheet" else { return }
                 let ids = attributes.filter { key, _ in
                     guard key.hasSuffix(":id"), let uri = namespaces[String(key.dropLast(3))]?.last else { return false }
-                    return uri == "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-                        || uri == "http://purl.oclc.org/ooxml/officeDocument/relationships"
+                    return SpreadsheetPackage.officeRelationshipNamespaces.contains(uri)
                 }
                 guard let name = attributes["name"], !name.isEmpty, ids.count == 1,
                       let id = ids.values.first, !id.isEmpty, sheets.count < 65_536,
