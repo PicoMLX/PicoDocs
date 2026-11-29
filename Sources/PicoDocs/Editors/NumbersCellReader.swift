@@ -2,7 +2,7 @@ import Foundation
 
 /// Read-only access to stored inline-string cells in directly placed Numbers tables.
 /// Identifiers belong to this workbook snapshot. Coordinates are one-based.
-public struct NumbersCellReader {
+public struct NumbersCellReader: Sendable {
     public struct Table: Equatable, Sendable {
         public let sheetID: UInt64
         public let sheetName: String

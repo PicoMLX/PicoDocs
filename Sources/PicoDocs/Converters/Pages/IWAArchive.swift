@@ -32,7 +32,7 @@ enum IWAArchive {
     /// surface non-text payloads as garbage).
     static let textStorageType: UInt64 = 2001
 
-    struct Object {
+    struct Object: Sendable {
         let identifier: UInt64
         let type: UInt64
         let payload: [UInt8]
