@@ -27,7 +27,7 @@ public struct KeynoteTextEditor: Sendable {
         }
         guard replacement.utf8.count == target.range.count,
               replacement.utf8.allSatisfy({ (32...126).contains($0) }) else {
-            throw PicoDocsError.editCrossesBoundary(kind: .field)
+            throw PicoDocsError.editRequiresEqualLengthASCII
         }
         if replacement == object.text { return data }
         var bytes = try package.stream(at: target.path)

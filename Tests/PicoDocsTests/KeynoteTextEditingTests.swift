@@ -33,7 +33,7 @@ struct KeynoteTextEditingTests {
             try editor.replacingText(in: title, with: "The enigma!", in: output)
         }
         for invalid in ["short", "The problèm", "The\nproblem"] {
-            #expect(throws: PicoDocsError.editCrossesBoundary(kind: .field)) {
+            #expect(throws: PicoDocsError.editRequiresEqualLengthASCII) {
                 try editor.replacingText(in: title, with: invalid, in: original)
             }
         }
