@@ -1,0 +1,57 @@
+import Foundation
+import Testing
+@testable import PicoDocs
+
+@Suite("Public test corpora")
+struct CorpusTests {
+    @Test("CSV records match csv-spectrum's reference output", arguments: [
+        "comma_in_quotes", "empty", "empty_crlf", "escaped_quotes", "json", "newlines",
+        "newlines_crlf", "quotes_and_newlines", "simple", "simple_crlf", "utf8",
+    ])
+    func csvSpectrum(_ name: String) async throws {
+        let filename = "\(name).csv"
+        let data = try Fixture.corpusData("csv-spectrum/\(filename)")
+        let reference = try Fixture.corpusData("csv-spectrum/\(name).json")
+        let expected = try JSONDecoder().decode([[String: String]].self, from: reference)
+        let rows = CSVConverter.parseCSV(String(decoding: data, as: UTF8.self))
+        let header = try #require(rows.first)
+        let records = rows.dropFirst().map { Dictionary(uniqueKeysWithValues: zip(header, $0)) }
+        #expect(records == expected)
+
+        let result = try await PicoDocsEngine.convert(data: data, filename: filename)
+        #expect(result.sections.map(\.kind) == [.table])
+    }
+
+    @Test("PPTX tables authored by python-pptx retain grid alignment across merged cells")
+    func pptxMergedCellTables() async throws {
+        let markdown = try await Self.markdown("python-pptx/tbl-cell.pptx")
+        #expect(markdown.contains("| having custom margins | vert anchor is inherited | vert anchor is top | vert anchor is bottom |"))
+        #expect(markdown.contains("| unladen swallows |  |  |  |"))
+        #expect(markdown.contains("| a | b | c |\n| --- | --- | --- |\n| d | e | f |\n| g | h | i |"))
+    }
+
+    @Test("EPUB chapters retain spine order, headings, and lists")
+    func epubChapters() async throws {
+        let markdown = try await Self.markdown("tika/testEPUB.epub")
+        let firstChapter = try #require(markdown.range(of: "# Chapter 1"))
+        let secondChapter = try #require(markdown.range(of: "# Chapter 2"))
+        #expect(firstChapter.lowerBound < secondChapter.lowerBound)
+        #expect(markdown.contains("This is the text for chapter One"))
+        #expect(markdown.contains("- First item\n- Second item"))
+        #expect(markdown.contains("## Subchapter 2.1"))
+    }
+
+    @Test("Readability keeps the article title and section headings")
+    func readabilityHeadings() async throws {
+        let markdown = try await Self.markdown("readability/dev418.html")
+        #expect(markdown.contains("# Readability Test"))
+        #expect(markdown.contains(#"## Single \<img\>"#))
+        #expect(markdown.contains(#"## Single \<figure\>"#))
+    }
+
+    private static func markdown(_ path: String) async throws -> String {
+        let data = try Fixture.corpusData(path)
+        let result = try await PicoDocsEngine.convert(data: data, filename: (path as NSString).lastPathComponent)
+        return result.markdown()
+    }
+}

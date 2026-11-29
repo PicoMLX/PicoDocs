@@ -1,0 +1,4 @@
+# Preserve third-party fixture bytes, including CRLF in CSV files.
+Resources/Corpus/** -text
+# Spaces at the ends of quoted CSV field lines are data.
+Resources/Corpus/csv-spectrum/*.csv whitespace=-blank-at-eol
