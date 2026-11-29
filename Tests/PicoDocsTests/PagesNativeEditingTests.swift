@@ -27,7 +27,7 @@ struct PagesNativeEditingTests {
         }
     }
 
-    private func fixture(smartRange: Range<Int>? = nil) -> Data {
+    private func fixture(smartRange: Range<Int>? = nil, trackedChangeTable: Int? = nil) -> Data {
         typealias Builder = PagesConverterTests
         let root = Builder.lengthField(4, Builder.varintField(1, 42))
         var body = Builder.lengthField(3, Array("🚀 abc abc x".utf8)) + Builder.lengthField(3, Array("y".utf8))
@@ -36,11 +36,28 @@ struct PagesNativeEditingTests {
             let end = Builder.varintField(1, UInt64(smartRange.upperBound))
             body += Builder.lengthField(11, Builder.lengthField(1, start) + Builder.lengthField(1, end))
         }
+        if let trackedChangeTable {
+            let start = Builder.varintField(1, 3) + Builder.lengthField(2, Builder.varintField(1, 77))
+            let end = Builder.varintField(1, 6)
+            body += Builder.lengthField(trackedChangeTable, Builder.lengthField(1, start) + Builder.lengthField(1, end))
+        }
         let unrelated = Builder.lengthField(3, Array("secret".utf8))
         let stream = Builder.makeIWAStream(objects: [
             (1, 10000, root, [42]), (42, 2001, body, []), (43, 2001, unrelated, [])
         ])
         return Builder.makeZip([(name: "Index/Document.iwa", data: Builder.snappyFrame(stream))])
+    }
+
+    @Test(arguments: [21, 22])
+    func rejectsTrackedChangesBeforeExposingOrEditingBodyText(_ table: Int) throws {
+        let editor = PagesEditor()
+        let data = fixture(trackedChangeTable: table)
+        #expect(throws: PicoDocsError.editCrossesBoundary(kind: .trackedChange)) {
+            try editor.editableText(data)
+        }
+        #expect(throws: PicoDocsError.editCrossesBoundary(kind: .trackedChange)) {
+            try editor.applyEdits([.init(find: "x", replace: "X")], to: data)
+        }
     }
 
     @Test func smartFieldDisplayTextIsReadOnlyAndNoOpsKeepOriginalArchive() throws {
