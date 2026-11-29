@@ -34,3 +34,19 @@ jobs:
 
       - name: Test
         run: swift test -v
+
+      - name: Build package for iOS Simulator
+        run: |
+          xcodebuild -workspace .swiftpm/xcode/package.xcworkspace \
+            -scheme PicoDocs \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/PicoDocs-iOS" \
+            CODE_SIGNING_ALLOWED=NO build
+
+      - name: Build example app for macOS
+        run: |
+          xcodebuild -project PicoDocsExample/PicoDocsExample.xcodeproj \
+            -scheme PicoDocsExample \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/PicoDocsExample-macOS" \
+            CODE_SIGNING_ALLOWED=NO build

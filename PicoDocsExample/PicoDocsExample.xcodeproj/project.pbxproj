@@ -114,7 +114,7 @@
 			mainGroup = F891610B2D33773D00BB7B77;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				F891612A2D33780E00BB7B77 /* XCLocalSwiftPackageReference "../../PicoDocs" */,
+				F891612A2D33780E00BB7B77 /* XCLocalSwiftPackageReference ".." */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = F89161152D33773D00BB7B77 /* Products */;
@@ -367,9 +367,9 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		F891612A2D33780E00BB7B77 /* XCLocalSwiftPackageReference "../../PicoDocs" */ = {
+		F891612A2D33780E00BB7B77 /* XCLocalSwiftPackageReference ".." */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = ../../PicoDocs;
+			relativePath = ..;
 		};
 /* End XCLocalSwiftPackageReference section */
 
