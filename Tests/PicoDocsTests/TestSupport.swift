@@ -35,4 +35,15 @@ enum Fixture {
     static func data(_ name: String, _ ext: String) throws -> Data {
         try Data(contentsOf: url(name, ext))
     }
+
+    /// Loads a third-party fixture by its path relative to `Resources/Corpus`.
+    static func corpusData(_ path: String) throws -> Data {
+        let file = path as NSString
+        let directory = file.deletingLastPathComponent
+        let subdirectory = directory.isEmpty ? "Resources/Corpus" : "Resources/Corpus/\(directory)"
+        guard let url = Bundle.module.url(forResource: file.lastPathComponent, withExtension: nil, subdirectory: subdirectory) else {
+            throw FixtureError.missing(path)
+        }
+        return try Data(contentsOf: url)
+    }
 }
