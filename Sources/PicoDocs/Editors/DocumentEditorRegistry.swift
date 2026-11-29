@@ -6,7 +6,7 @@
 //  `DocumentConverterRegistry` and `DocumentExporterRegistry`. Editing is pure
 //  (bytes in, bytes out) with no shared mutable state, so this is a value type.
 //
-//  Only `WordEditor` (DOCX) is built in. Other formats throw
+//  Formats without a registered editor throw
 //  `documentTypeNotSupported`; the lossy fallback (convert → edit the Markdown
 //  → `PicoDocsEngine.write`) is a host-side recipe, not an editor.
 //
@@ -49,7 +49,9 @@ public struct DocumentEditorRegistry: Sendable {
     }
 
     /// The default registry with all built-in editors registered.
-    public static let `default` = DocumentEditorRegistry().registering(WordEditor(), priority: Priority.specific)
+    public static let `default` = DocumentEditorRegistry()
+        .registering(WordEditor())
+        .registering(PagesEditor())
 
     /// The editable text from the first editor that accepts `info`.
     public func editableText(_ data: Data, info: StreamInfo) throws -> String {

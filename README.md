@@ -11,7 +11,7 @@ Designed for chat clients and LLM server applications that utilize Retrieval-Aug
 PicoDocs supports and processes a variety of document formats:
 - **File Types**: PDF, ePub, DOCX, XLSX, PPTX, HTML, Markdown, Pages, Keynote, and more.
 - **Export Options**: Convert documents to HTML, Markdown, and JSON formats for LLM compatibility, with embedded and referenced images.
-- **In-place Editing**: Apply an LLM's exact-match find/replace edits to a DOCX while keeping its formatting (see [Editing in place](#editing-in-place-llm-findreplace-formatting-preserved)).
+- **In-place Editing**: Apply an LLM's exact-match find/replace edits to a DOCX or Pages document while keeping its formatting (see [Editing in place](#editing-in-place-llm-findreplace-formatting-preserved)).
 - **Content Cleanup**: Utilizes Readability to clean HTML content, enhancing focus on the main content similar to Safari's Reader View.
 - **OCR**: On-device text recognition (Apple Vision) for standalone images and scanned / image-only PDF pages — no model bundle or cloud service. Enabled by default; toggle with `enableOCR`.
 - **Unicode Sanitization** *(opt-in)*: On request (`sanitizeUnicode: true`), cleans extracted text for LLM/RAG use — canonical (NFC) normalization, removal of invisible/control characters (zero-width, bidi, soft hyphen, BOM), and folding of Unicode whitespace/line separators to ASCII — while preserving visible typography (and ZWJ/ZWNJ joiners). Off by default while it post-processes generated Markdown; per-converter integration is planned.
@@ -117,17 +117,16 @@ let result = try await PicoDocsEngine.applyEdits([
 ```
 
 Notes:
-- **DOCX only** for now. Other formats throw `documentTypeNotSupported`. For them,
-  the lossy fallback is `convert` → edit the Markdown → `write(...)`, which does
-  not keep the original formatting.
+- **Pages** supports exact replacements in the main body of a flat `.pages` ZIP with loose `Index/*.iwa` components. Both strings must be printable ASCII of equal length within a single editable text field. This keeps native style and attachment offsets valid. The editor rejects body text with tracked changes. Editing operates on the supplied file bytes without Pages or an MCP connection. Thumbnails are copied from the original package.
 - Exact matching limits *where and how much* changes. It does not check that the
   replacement is correct; that stays the caller's job.
-- A batch is all-or-nothing, and its edits may not overlap. An edit is rejected
+- A batch is all-or-nothing, and its edits may not overlap.
+- A **DOCX** edit is rejected
   (`PicoDocsError.editCrossesBoundary`) if it spans a paragraph, tab or line
   break, touches a hyperlink, field, content control or tracked change, or adds a
   tab or line break. The error messages are written so a model can correct its
   next attempt.
-- Only `word/document.xml` is rewritten. Every other part of the package is copied
+- For **DOCX**, only `word/document.xml` is rewritten. Every other part of the package is copied
   through byte for byte. Headers, footers, footnotes and text boxes aren't
   editable yet.
 

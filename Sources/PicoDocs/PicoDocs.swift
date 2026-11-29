@@ -256,12 +256,13 @@ public enum PicoDocsEngine {
     ///
     /// This is deliberately not `export(to: .plaintext)`, which adds list
     /// markers, table pipes and footnote numbers that aren't in the file, so a
-    /// quote taken from it could fail to match. Text in hyperlinks, fields,
-    /// content controls and tracked insertions is included for reading order,
-    /// but an edit touching it is rejected; hidden and deleted text is left out.
+    /// quote taken from it could fail to match. The DOCX snapshot includes
+    /// hyperlinks, fields, content controls and tracked insertions as read-only
+    /// text. It omits hidden and deleted text. Pages body text with tracked
+    /// changes throws `PicoDocsError.editCrossesBoundary(kind: .trackedChange)`.
     ///
     /// Throws `PicoDocsError.documentTypeNotSupported` when no editor handles
-    /// the input (only DOCX today).
+    /// the input. The built-in editors support DOCX and the main body of modern flat Pages files.
     public static func editableText(
         for data: Data,
         filename: String? = nil,
@@ -280,8 +281,8 @@ public enum PicoDocsEngine {
     /// Every edit matches against the same original text, targets may not
     /// overlap, and the batch is all-or-nothing. Throws the `edit…` cases of
     /// `PicoDocsError` for an empty, missing, ambiguous, overlapping or
-    /// boundary-crossing edit, and `documentTypeNotSupported` when no editor
-    /// handles the input.
+    /// boundary-crossing edit or an unsupported replacement. Throws
+    /// `documentTypeNotSupported` when no editor handles the input.
     public static func applyEdits(
         _ edits: [TextEdit],
         to data: Data,
