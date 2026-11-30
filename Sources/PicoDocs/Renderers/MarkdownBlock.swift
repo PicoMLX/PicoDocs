@@ -175,13 +175,13 @@ enum MarkdownBlockParser {
     /// for separate Markdown blocks. Code fences retain parsing precedence.
     struct DisplayMathBlocks {
         private let markdown: String
-        private var titles: MarkdownTableCell.TitleIndex
+        private var lookahead: MarkdownTableCell.InlineLookahead
         private var currentLine = 0
         private var currentLineStart: String.Index
 
         init(_ markdown: String) {
             self.markdown = markdown
-            titles = MarkdownTableCell.TitleIndex(scalars: markdown.unicodeScalars)
+            lookahead = MarkdownTableCell.InlineLookahead(scalars: markdown.unicodeScalars)
             currentLineStart = markdown.startIndex
         }
 
@@ -201,7 +201,7 @@ enum MarkdownBlockParser {
             let contentStart = scalars.index(start, offsetBy: 2)
             guard contentStart < scalars.endIndex, scalars[contentStart] != "$",
                   var tail = MarkdownTableCell.mathSpanEnd(
-                      contentStart: contentStart, width: 2, in: scalars, enclosingLabel: false, titles: &titles
+                      contentStart: contentStart, width: 2, in: scalars, enclosingLabel: false, lookahead: &lookahead
                   ) else { return nil }
             while tail < scalars.endIndex, scalars[tail] == " " || scalars[tail] == "\t" {
                 tail = scalars.index(after: tail)

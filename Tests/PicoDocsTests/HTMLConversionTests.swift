@@ -276,10 +276,10 @@ struct HTMLConversionTests {
         #expect(html.contains("<p>Ordinary line<br>\nand <strong>bold</strong> text.</p>"))
     }
 
-    @Test("TeX quotes and verbatim percentages remain opaque", arguments: [true, false])
+    @Test("TeX quotes and verbatim punctuation remain opaque", arguments: [true, false])
     func inlineTeXQuotesAndVerbatim(_ enhanceReadability: Bool) async throws {
         let quotes = #"\text{``yes''}+\{x\}"#
-        let verbatim = #"\verb|20%|+\verb*+a%b++\{y\}"#
+        let verbatim = #"\verb|$|+\verb*+a%$b++\{y\}"#
         let source = """
         <article>
         <p>This paragraph anchors the example in a real article and keeps sufficient ordinary text around the inline
@@ -312,6 +312,29 @@ struct HTMLConversionTests {
             #expect(xml.contains(quotedMath))
             #expect(xml.contains(verbatimMath))
         }
+    }
+
+    @Test("An outer math dollar can immediately follow a verbatim dollar delimiter")
+    func verbatimDollarDelimiter() {
+        let source = #"$\verb$literal$$"#
+        let output = MarkdownTableCell.mapCodeSpans(source, code: { $0 }, math: { "<math>\($0)</math>" }, plain: { $0 })
+        #expect(output == "<math>\(source)</math>")
+        #expect(MarkdownInlineParser.parse(source) == [.code(source)])
+    }
+
+    @Test("Rejected math candidates do not rescan literal dollars in verbatim tokens")
+    func rejectedVerbatimMathSearchesStayBounded() {
+        let tokens = String(repeating: #"\verb|a$b|"#, count: 2_048)
+        let unfinished = "$x" + tokens + "$1"
+        let nextLine = #"$x\verb!unfinished$1"#
+        let source = "\(unfinished)\n\(nextLine)\n! and $z$"
+        let metrics = MarkdownTableCell.ScanMetrics()
+        let output = MarkdownTableCell.mapCodeSpans(
+            source, code: { $0 }, math: { "<math>\($0)</math>" }, scanMetrics: metrics, plain: { $0 }
+        )
+        #expect(output == "\(unfinished)\n\(nextLine)\n! and <math>$z$</math>")
+        #expect(MarkdownInlineParser.parse(source).last == .code("$z$"))
+        #expect(metrics.mathScalars < source.unicodeScalars.count * 2)
     }
 
     @Test("Prices and escaped dollars stay distinct from math")
@@ -381,9 +404,9 @@ struct HTMLConversionTests {
         let whitespace = String(repeating: " ", count: 8_192)
         let link = #"[Later](<https://docs.example/$price$> (details \) kept))"#
         let source = "\(unfinished)\n\(unfinished))\(whitespace)invalid\n\(link) and $x$"
-        let metrics = MarkdownTableCell.TitleScanMetrics()
+        let metrics = MarkdownTableCell.ScanMetrics()
         let output = MarkdownTableCell.mapCodeSpans(
-            source, code: { $0 }, math: { "<math>\($0)</math>" }, titleMetrics: metrics, plain: { $0 }
+            source, code: { $0 }, math: { "<math>\($0)</math>" }, scanMetrics: metrics, plain: { $0 }
         )
         #expect(output == source.replacingOccurrences(of: "$x$", with: "<math>$x$</math>"))
         #expect(metrics.inspectedScalars > 0)
@@ -404,16 +427,18 @@ struct HTMLConversionTests {
 
     @Test("Table escapes protect pipe structure and round-trip literal TeX")
     func mathInTableCells() async throws {
-        let html = #"<table><tr><th>Pipe</th><th>TeX command</th></tr><tr><td><math alttext="a|b"><mi>a</mi></math></td><td><math alttext="a\|b"><mi>a</mi></math></td></tr></table>"#
+        let html = #"<table><tr><th>Pipe</th><th>TeX command</th></tr><tr><td><math alttext="a|b"><mi>a</mi></math></td><td><math alttext="a\|b"><mi>a</mi></math></td></tr><tr><td><math alttext="\verb|a\b$c|+\{y\}"><mi>a</mi></math></td><td>ordinary</td></tr></table>"#
         let result = try await PicoDocsEngine.convert(
             data: Data(html.utf8), filename: "equations.html", enhanceReadability: false
         )
         #expect(result.markdown().contains(#"| $a\|b$ | $a\\\|b$ |"#))
+        #expect(result.markdown().contains(#"| $\verb\|a\b$c\|+\{y\}$ | ordinary |"#))
         for format in [ExportFileType.html, .plaintext] {
             let rendered = try DocumentRenderer.render(result, to: format)
             #expect(rendered.contains("$a|b$"))
             #expect(rendered.contains(#"$a\|b$"#))
             #expect(!rendered.contains(#"$a\\\|b$"#))
+            #expect(rendered.contains(#"$\verb|a\b$c|+\{y\}$"#))
         }
         let data = try PicoDocsEngine.write(result, to: .docx)
         let archive = try Archive(data: data, accessMode: .read)
@@ -421,6 +446,7 @@ struct HTMLConversionTests {
         let xml = String(decoding: try #require(bytes), as: UTF8.self)
         #expect(xml.contains("$a|b$"))
         #expect(xml.contains(#"$a\|b$"#))
+        #expect(xml.contains(#"$\verb|a\b$c|+\{y\}$"#))
     }
 
     @Test("Tables render as Markdown pipe tables")

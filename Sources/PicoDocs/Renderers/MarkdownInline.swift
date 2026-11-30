@@ -177,10 +177,17 @@ enum MarkdownInlineParser {
         var mathEnds: [Int: Int] = [:]
         var destinationEnd = 0
         let scalars = text.unicodeScalars
-        var titles = MarkdownTableCell.TitleIndex(scalars: scalars)
+        var lookahead = MarkdownTableCell.InlineLookahead(scalars: scalars)
         scan = 0
         while scan < chars.count {
-            if chars[scan] == "\\", scan + 1 < chars.count, punctuation.contains(chars[scan + 1]) { scan += 2; continue }
+            if chars[scan] == "\\" {
+                let start = chars.stringIndex(scan)
+                if let end = lookahead.afterVisitedVerbatim(at: start) {
+                    scan += text.distance(from: start, to: end)
+                    continue
+                }
+                if scan + 1 < chars.count, punctuation.contains(chars[scan + 1]) { scan += 2; continue }
+            }
             if chars[scan] == "`", let (close, length) = nextTicks[scan] { scan = close + length; continue }
             if chars[scan] == "$", scan >= destinationEnd {
                 let opener = scan
@@ -188,7 +195,7 @@ enum MarkdownInlineParser {
                 let width = scan - opener
                 let contentStart = chars.stringIndex(scan)
                 if width <= 2, let end = MarkdownTableCell.mathSpanEnd(
-                    contentStart: contentStart, width: width, in: scalars, enclosingLabel: !labels.isEmpty, titles: &titles
+                    contentStart: contentStart, width: width, in: scalars, enclosingLabel: !labels.isEmpty, lookahead: &lookahead
                 ) {
                     scan += text.distance(from: contentStart, to: end)
                     mathEnds[opener] = scan

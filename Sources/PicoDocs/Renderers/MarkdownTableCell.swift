@@ -18,7 +18,8 @@ enum MarkdownTableCell {
 
     static func decodeBreaks(_ text: String, breakText: String = "\n") -> String {
         var brackets = 0, destinationDepth = 0, angleDestination = false
-        return mapCodeSpans(text, code: { codePipes($0, encoding: false) }, math: { codePipes($0, encoding: false) }, plain: { plain in
+        return mapCodeSpans(text, code: { codePipes($0, encoding: false) }, math: { codePipes($0, encoding: false) },
+                            escapedTablePipes: true, plain: { plain in
             var output = "", index = plain.startIndex
             while index < plain.endIndex {
                 let character = plain[index]
@@ -97,14 +98,16 @@ enum MarkdownTableCell {
 
     /// Transform literal inline spans separately from ordinary Markdown. A math
     /// transform receives the complete expression, including its delimiters.
-    static func mapCodeSpans(_ text: String, keepDelimiters: Bool = true, code: (String) -> String, math: ((String) -> String)? = nil, titleMetrics: TitleScanMetrics? = nil, plain: (String) -> String) -> String {
+    static func mapCodeSpans(_ text: String, keepDelimiters: Bool = true, code: (String) -> String,
+                             math: ((String) -> String)? = nil, escapedTablePipes: Bool = false,
+                             scanMetrics: ScanMetrics? = nil, plain: (String) -> String) -> String {
         let scalars = text.unicodeScalars
         let canContainMath = math != nil && scalars.contains("$")
         guard canContainMath || scalars.contains("`") else { return plain(text) }
         var index = scalars.startIndex, plainStart = index
         var destinationEnd = index
         var labelDepth = 0
-        var titles = TitleIndex(scalars: scalars, metrics: titleMetrics)
+        var lookahead = InlineLookahead(scalars: scalars, escapedTablePipes: escapedTablePipes, metrics: scanMetrics)
         var output = ""
         // Only the last run of each distinct length is needed to rule out
         // unmatched openers. Successful searches then consume disjoint spans,
@@ -123,10 +126,14 @@ enum MarkdownTableCell {
                 if scalars[index] == "[" { labelDepth += 1 }
                 if scalars[index] == "]", labelDepth > 0 {
                     labelDepth -= 1
-                    destinationEnd = inlineDestinationEnd(after: index, in: scalars, titles: &titles) ?? index
+                    destinationEnd = inlineDestinationEnd(after: index, in: scalars, lookahead: &lookahead) ?? index
                 }
             }
             if scalars[index] == "\\" {
+                if let end = lookahead.afterVisitedVerbatim(at: index) {
+                    index = end
+                    continue
+                }
                 index = scalars.index(after: index)
                 if index < scalars.endIndex { index = scalars.index(after: index) }
                 continue
@@ -136,7 +143,7 @@ enum MarkdownTableCell {
                 repeat { index = scalars.index(after: index) } while index < scalars.endIndex && scalars[index] == "$"
                 let width = scalars.distance(from: opener, to: index)
                 if width <= 2, let end = mathSpanEnd(
-                    contentStart: index, width: width, in: scalars, enclosingLabel: labelDepth > 0, titles: &titles
+                    contentStart: index, width: width, in: scalars, enclosingLabel: labelDepth > 0, lookahead: &lookahead
                 ) {
                     output += plain(String(text[plainStart..<opener])) + math(String(text[opener..<end]))
                     index = end
@@ -168,7 +175,7 @@ enum MarkdownTableCell {
     }
 
     static func mathSpanEnd(
-        contentStart: String.Index, width: Int, in scalars: String.UnicodeScalarView, enclosingLabel: Bool, titles: inout TitleIndex
+        contentStart: String.Index, width: Int, in scalars: String.UnicodeScalarView, enclosingLabel: Bool, lookahead: inout InlineLookahead
     ) -> String.Index? {
         guard contentStart < scalars.endIndex else { return nil }
         let first = scalars[contentStart]
@@ -181,9 +188,14 @@ enum MarkdownTableCell {
         var commandGroup: Int?
         var openQuoteGroup = false
         while index < scalars.endIndex {
+            lookahead.metrics?.mathScalars += 1
             let scalar = scalars[index]
             let next = scalars.index(after: index)
             if !display, CharacterSet.newlines.contains(scalar) { return nil }
+            if scalar == "\\", let end = lookahead.consumeVerbatim(at: index) {
+                index = end
+                continue
+            }
             if scalar == "\\", next < scalars.endIndex, "$\\[]{}`".unicodeScalars.contains(scalars[next]) {
                 index = scalars.index(after: next)
                 continue
@@ -210,7 +222,7 @@ enum MarkdownTableCell {
                 if scalar == "]" {
                     if bracketDepth > 0 {
                         bracketDepth -= 1
-                        destinationEnd = inlineDestinationEnd(after: index, in: scalars, titles: &titles) ?? index
+                        destinationEnd = inlineDestinationEnd(after: index, in: scalars, lookahead: &lookahead) ?? index
                     } else if enclosingLabel, next < scalars.endIndex, scalars[next] == "(" {
                         return nil
                     }
@@ -259,7 +271,7 @@ enum MarkdownTableCell {
         return escaped
     }
 
-    private static func inlineDestinationEnd(after label: String.Index, in scalars: String.UnicodeScalarView, titles: inout TitleIndex) -> String.Index? {
+    private static func inlineDestinationEnd(after label: String.Index, in scalars: String.UnicodeScalarView, lookahead: inout InlineLookahead) -> String.Index? {
         var index = scalars.index(after: label)
         guard index < scalars.endIndex, scalars[index] == "(" else { return nil }
         index = scalars.index(after: index)
@@ -277,13 +289,13 @@ enum MarkdownTableCell {
                 continue
             }
             if angle {
-                if scalar == ">" { return inlineDestinationTail(from: index, in: scalars, titles: &titles) }
+                if scalar == ">" { return inlineDestinationTail(from: index, in: scalars, lookahead: &lookahead) }
                 if scalar == "<" { return nil }
                 continue
             }
             if scalar.properties.isWhitespace {
                 guard depth == 1 else { return nil }
-                return inlineDestinationTail(from: index, in: scalars, titles: &titles)
+                return inlineDestinationTail(from: index, in: scalars, lookahead: &lookahead)
             }
             switch scalar {
             case "(": depth += 1
@@ -298,7 +310,7 @@ enum MarkdownTableCell {
         return nil
     }
 
-    private static func inlineDestinationTail(from start: String.Index, in scalars: String.UnicodeScalarView, titles: inout TitleIndex) -> String.Index? {
+    private static func inlineDestinationTail(from start: String.Index, in scalars: String.UnicodeScalarView, lookahead: inout InlineLookahead) -> String.Index? {
         var index = start
         while index < scalars.endIndex, scalars[index].properties.isWhitespace { index = scalars.index(after: index) }
         guard index < scalars.endIndex else { return nil }
@@ -306,19 +318,17 @@ enum MarkdownTableCell {
         let title = scalars[index]
         guard "\"'(".unicodeScalars.contains(title) else { return nil }
         let closing: Unicode.Scalar = title == "(" ? ")" : title
-        guard let close = titles.close(from: scalars.index(after: index), delimiter: closing) else { return nil }
-        let tail = titles.afterWhitespace(from: scalars.index(after: close))
+        guard let close = lookahead.titleClose(from: scalars.index(after: index), delimiter: closing) else { return nil }
+        let tail = lookahead.afterWhitespace(from: scalars.index(after: close))
         return tail < scalars.endIndex && scalars[tail] == ")" ? tail : nil
     }
 
-    final class TitleScanMetrics {
+    final class ScanMetrics {
         fileprivate(set) var inspectedScalars = 0
+        fileprivate(set) var mathScalars = 0
     }
 
-    /// On the first title, index the nearest unescaped closers on each line
-    /// at sparse checkpoints. Every lookup crosses at most one checkpoint
-    /// interval, even if failed links share a closer or the same whitespace.
-    struct TitleIndex {
+    struct InlineLookahead {
         private struct Checkpoint {
             var doubleQuote: String.Index?
             var singleQuote: String.Index?
@@ -335,15 +345,40 @@ enum MarkdownTableCell {
         }
 
         let scalars: String.UnicodeScalarView
-        let metrics: TitleScanMetrics?
+        let metrics: ScanMetrics?
+        private let escapedTablePipes: Bool
         private var checkpoints: [String.Index: Checkpoint]?
+        private var verbatimClosers: [String.Index: String.Index]?
+        private var visitedVerbatim: [String.Index: String.Index] = [:]
 
-        init(scalars: String.UnicodeScalarView, metrics: TitleScanMetrics? = nil) {
+        init(scalars: String.UnicodeScalarView, escapedTablePipes: Bool = false, metrics: ScanMetrics? = nil) {
             self.scalars = scalars
+            self.escapedTablePipes = escapedTablePipes
             self.metrics = metrics
         }
 
-        mutating func close(from start: String.Index, delimiter: Unicode.Scalar) -> String.Index? {
+        mutating func consumeVerbatim(at command: String.Index) -> String.Index? {
+            if let end = visitedVerbatim[command] { return end }
+            guard let delimiter = TeXVerbatim.openingDelimiter(at: command, in: scalars,
+                                                               escapedTablePipes: escapedTablePipes) else { return nil }
+            if verbatimClosers == nil {
+                verbatimClosers = TeXVerbatim.closingDelimiters(in: scalars, escapedTablePipes: escapedTablePipes)
+            }
+            guard let close = verbatimClosers?[delimiter] else { return nil }
+            let end = scalars.index(after: close)
+            visitedVerbatim[command] = end
+            return end
+        }
+
+        /// A failed equation must not restart at dollars in verbatim tokens
+        /// it already recognized, then traverse their suffix for each one.
+        func afterVisitedVerbatim(at command: String.Index) -> String.Index? {
+            visitedVerbatim[command]
+        }
+
+        /// Every title lookup crosses at most one sparse checkpoint interval,
+        /// even if failed links share a closer or trailing whitespace.
+        mutating func titleClose(from start: String.Index, delimiter: Unicode.Scalar) -> String.Index? {
             if checkpoints == nil { checkpoints = makeCheckpoints() }
             let newlines = CharacterSet.newlines
             var escaped = false
@@ -433,7 +468,8 @@ enum MarkdownTableCell {
     }
 
     static func decodeCodePipes(_ text: String) -> String {
-        mapCodeSpans(text, code: { codePipes($0, encoding: false) }, math: { codePipes($0, encoding: false) }, plain: { $0 })
+        mapCodeSpans(text, code: { codePipes($0, encoding: false) }, math: { codePipes($0, encoding: false) },
+                     escapedTablePipes: true, plain: { $0 })
     }
 
 
