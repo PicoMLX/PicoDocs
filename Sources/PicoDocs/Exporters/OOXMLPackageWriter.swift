@@ -45,14 +45,17 @@ struct OOXMLPackageWriter {
     }
 
     /// Adds raw bytes at `path` (e.g. an image under "word/media/").
-    mutating func addData(_ path: String, _ data: Data) throws {
+    mutating func addData(_ path: String, _ data: Data, copying entry: Entry? = nil) throws {
         try Task.checkCancellation()
+        let attributes = entry?.fileAttributes
         do {
             try archive.addEntry(
                 with: path,
-                type: .file,
+                type: entry?.type ?? .file,
                 uncompressedSize: Int64(data.count),
-                compressionMethod: .deflate,
+                modificationDate: attributes?[.modificationDate] as? Date ?? Date(),
+                permissions: attributes?[.posixPermissions] as? UInt16,
+                compressionMethod: entry?.isCompressed == false ? .none : .deflate,
                 provider: { position, size in
                     try Task.checkCancellation()
                     // `Int(position)` tolerates either Int/Int64 provider positions.

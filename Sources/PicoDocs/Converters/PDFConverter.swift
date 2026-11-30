@@ -4,9 +4,9 @@
 //
 //  Extracts text from PDFs via PDFKit, one section per page (carrying pageRange).
 //  Pages with no selectable text (scanned / image-only PDFs) fall back to
-//  on-device Vision OCR when `StreamInfo.enableOCR` is set and Vision is
-//  available; each section records which path produced it in
-//  `metadata["extractionMethod"]` ("pdfkit" or "vision-ocr").
+//  the configured OCR service when `StreamInfo.enableOCR` is set and Vision is
+//  available. Each section records its extraction method ("pdfkit", "vision-ocr"
+//  for the default service, or "ocr" for an injected service).
 //
 //  PDFKit is unavailable on tvOS/watchOS, so the whole converter is gated on
 //  `canImport(PDFKit)` (the registry skips it where it can't compile).
@@ -21,7 +21,16 @@ import CoreGraphics
 
 public struct PDFConverter: DocumentConverter {
 
+    #if canImport(Vision)
+    private let ocr: any OCRService
+
+    public init() { self.init(ocr: VisionOCRService()) }
+
+    /// Use another OCR service for pages without selectable text.
+    public init(ocr: any OCRService) { self.ocr = ocr }
+    #else
     public init() {}
+    #endif
 
     public func accepts(_ info: StreamInfo) -> Bool {
         info.detectedFormat == .pdf
@@ -60,10 +69,9 @@ public struct PDFConverter: DocumentConverter {
             // No selectable text on this page — likely scanned or exported as an
             // image. Fall back to on-device OCR when enabled and available.
             //
-            // Render + recognize run off the cooperative pool (both are
-            // synchronous and CPU-heavy). `PDFPage` isn't `Sendable`, so it's
-            // transferred into the single off-pool closure via `UnsafeSendableBox`
-            // — safe because nothing else touches it meanwhile.
+            // Offload synchronous page rendering before calling the OCR service.
+            // Only the rendering closure touches the non-Sendable `PDFPage`
+            // while it is transferred via `UnsafeSendableBox`.
             //
             // Per-page error handling: a Vision failure on one page is recorded
             // and skipped rather than failing the whole document, so one bad page
@@ -76,24 +84,20 @@ public struct PDFConverter: DocumentConverter {
             if info.enableOCR {
                 let boxedPage = UnsafeSendableBox(page)
                 do {
-                    let ocrText = try await VisionOCRService.runOffCooperativePool { () throws -> String in
-                        guard let image = Self.renderImage(of: boxedPage.value, dpi: Self.ocrRenderDPI) else {
-                            return ""
-                        }
-                        return try VisionOCRService()
-                            .recognizeText(in: image)
-                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let image = try await VisionOCRService.runOffCooperativePool {
+                        Self.renderImage(of: boxedPage.value, dpi: Self.ocrRenderDPI)
                     }
-                    // The offload runs on a GCD thread and won't throw on
-                    // cancellation; check here so a cancel during OCR is honored
-                    // (and caught below) even on the last page.
+                    try Task.checkCancellation()
+                    guard let image else { continue }
+                    let ocrText = try await ocr.recognizeText(in: image, languages: nil)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
                     try Task.checkCancellation()
                     if !ocrText.isEmpty {
                         sections.append(DocumentSection(
                             kind: .body,
                             markdown: ocrText,
                             pageRange: pageNumber...pageNumber,
-                            metadata: ["extractionMethod": "vision-ocr"]
+                            metadata: ["extractionMethod": ocr is VisionOCRService ? "vision-ocr" : "ocr"]
                         ))
                     }
                 } catch is CancellationError {

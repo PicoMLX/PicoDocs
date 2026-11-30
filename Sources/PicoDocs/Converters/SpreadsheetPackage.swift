@@ -13,6 +13,8 @@ struct SpreadsheetPackage {
 
     let sheets: [Sheet]
     let sharedStringsPath: String?
+    let workbookPath: String
+    let isSigned: Bool
 
     private let package: PowerPointPackage
     private static let metadataLimit = 8 * 1024 * 1024
@@ -28,9 +30,13 @@ struct SpreadsheetPackage {
         self.package = package
         var remainingMetadataBytes = 2 * Self.metadataLimit
         let root = try Self.parse(.relationships, from: "_rels/.rels", in: package, remainingBytes: &remainingMetadataBytes)
+        isSigned = root.relationships.values.contains {
+            $0.type == "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/origin"
+        }
         let offices = root.relationships.values.filter { $0.isType("officeDocument") }
         guard offices.count == 1, let office = offices.first else { throw PicoDocsError.fileCorrupted }
         let workbookPath = try office.path(relativeTo: "", in: package)
+        self.workbookPath = workbookPath
         let directory = (workbookPath as NSString).deletingLastPathComponent
         let workbookName = (workbookPath as NSString).lastPathComponent
         let prefix = directory.isEmpty ? "" : directory + "/"

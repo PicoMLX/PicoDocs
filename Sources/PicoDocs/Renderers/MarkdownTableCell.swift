@@ -95,11 +95,14 @@ enum MarkdownTableCell {
         MarkdownLiteral.escapePunctuation(text, characters: punctuation)
     }
 
-    /// Transform semantic code spans separately from canonical literal text.
-    static func mapCodeSpans(_ text: String, keepDelimiters: Bool = true, code: (String) -> String, plain: (String) -> String) -> String {
-        guard text.unicodeScalars.contains("`") else { return plain(text) }
+    /// Transform literal inline spans separately from ordinary Markdown. A math
+    /// transform receives the complete expression, including its delimiters.
+    static func mapCodeSpans(_ text: String, keepDelimiters: Bool = true, code: (String) -> String, math: ((String) -> String)? = nil, plain: (String) -> String) -> String {
         let scalars = text.unicodeScalars
+        let canContainMath = math != nil && scalars.contains("$")
+        guard canContainMath || scalars.contains("`") else { return plain(text) }
         var index = scalars.startIndex, plainStart = index
+        var destinationEnd = index
         var output = ""
         // Only the last run of each distinct length is needed to rule out
         // unmatched openers. Successful searches then consume disjoint spans,
@@ -114,9 +117,23 @@ enum MarkdownTableCell {
             lastRun[length] = start
         }
         while index < scalars.endIndex {
+            if canContainMath, scalars[index] == "]", index >= destinationEnd {
+                destinationEnd = inlineDestinationEnd(after: index, in: scalars) ?? index
+            }
             if scalars[index] == "\\" {
                 index = scalars.index(after: index)
                 if index < scalars.endIndex { index = scalars.index(after: index) }
+                continue
+            }
+            if canContainMath, let math, scalars[index] == "$", index >= destinationEnd {
+                let opener = index
+                repeat { index = scalars.index(after: index) } while index < scalars.endIndex && scalars[index] == "$"
+                let width = scalars.distance(from: opener, to: index)
+                if width <= 2, let end = mathSpanEnd(contentStart: index, width: width, in: scalars) {
+                    output += plain(String(text[plainStart..<opener])) + math(String(text[opener..<end]))
+                    index = end
+                    plainStart = index
+                }
                 continue
             }
             guard scalars[index] == "`" else { index = scalars.index(after: index); continue }
@@ -142,6 +159,77 @@ enum MarkdownTableCell {
         return output + plain(String(text[plainStart...]))
     }
 
+    private static func mathSpanEnd(contentStart: String.Index, width: Int, in scalars: String.UnicodeScalarView) -> String.Index? {
+        guard contentStart < scalars.endIndex, !scalars[contentStart].properties.isWhitespace else { return nil }
+        var index = contentStart
+        while index < scalars.endIndex {
+            let scalar = scalars[index]
+            let next = scalars.index(after: index)
+            if scalar == "`" || CharacterSet.newlines.contains(scalar) { return nil }
+            if scalar == "]", next < scalars.endIndex, scalars[next] == "(" { return nil }
+            if scalar == "\\", next < scalars.endIndex, "$\\\\`".unicodeScalars.contains(scalars[next]) {
+                index = scalars.index(after: next)
+                continue
+            }
+            guard scalar == "$" else { index = next; continue }
+            let close = index
+            repeat { index = scalars.index(after: index) } while index < scalars.endIndex && scalars[index] == "$"
+            guard scalars.distance(from: close, to: index) == width else { continue }
+            // Stop at the next matching run even when it opens another span.
+            // This avoids searching through repeated malformed spans and prices.
+            guard !scalars[scalars.index(before: close)].properties.isWhitespace,
+                  index == scalars.endIndex || !CharacterSet.decimalDigits.contains(scalars[index]) else { return nil }
+            return index
+        }
+        return nil
+    }
+
+    private static func inlineDestinationEnd(after label: String.Index, in scalars: String.UnicodeScalarView) -> String.Index? {
+        var index = scalars.index(after: label)
+        guard index < scalars.endIndex, scalars[index] == "(" else { return nil }
+        index = scalars.index(after: index)
+        guard index < scalars.endIndex else { return nil }
+        let angle = scalars[index] == "<"
+        if angle { index = scalars.index(after: index) }
+        var depth = 1
+        while index < scalars.endIndex {
+            let scalar = scalars[index]
+            index = scalars.index(after: index)
+            if CharacterSet.newlines.contains(scalar) || (!angle && scalar.properties.isWhitespace) { return nil }
+            if scalar == "\\", index < scalars.endIndex {
+                index = scalars.index(after: index)
+                continue
+            }
+            if angle {
+                if scalar == ">" { return index < scalars.endIndex && scalars[index] == ")" ? index : nil }
+                if scalar == "<" { return nil }
+                continue
+            }
+            switch scalar {
+            case "(": depth += 1
+            case ")":
+                depth -= 1
+                if depth == 0 { return index }
+            case "]":
+                if index < scalars.endIndex, scalars[index] == "(" { return nil }
+            default: break
+            }
+        }
+        return nil
+    }
+
+    static func protectMathAsCode(_ text: String) -> String {
+        guard text.unicodeScalars.contains("$") else { return text }
+        return mapCodeSpans(text, code: { $0 }, math: { expression in
+            var longest = 0, run = 0
+            for scalar in expression.unicodeScalars {
+                run = scalar == "`" ? run + 1 : 0
+                longest = max(longest, run)
+            }
+            let fence = String(repeating: "`", count: longest + 1)
+            return fence + expression + fence
+        }, plain: { $0 })
+    }
 
 
     /// Add table structure to already canonical inline Markdown without doubling
