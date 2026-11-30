@@ -16,6 +16,11 @@ These fixtures and reference outputs come from the upstream commits below. `Corp
 | `poi/sample-beta.xlsx` | `test-data/spreadsheet/sample-beta.xlsx` | Legacy Office 2007 beta shared-string items |
 | `poi/poc-shared-strings.xlsx` | `test-data/spreadsheet/poc-shared-strings.xlsx` | Rejects an oversized shared-string item |
 | `poi/60384.xlsx` | `test-data/spreadsheet/60384.xlsx` | Style-only terminal rows at Excel’s row limit |
+| `pdfjs/copy_paste_ligatures.pdf` | `test/pdfs/copy_paste_ligatures.pdf` | Ligature text and its equivalent letters |
+| `pdfjs/IdentityToUnicodeMap_charCodeOf.pdf` | `test/pdfs/IdentityToUnicodeMap_charCodeOf.pdf` | Identity Unicode mapping |
+| `pdfjs/vertical.pdf` | `test/pdfs/vertical.pdf` | Vertical Japanese text |
+| `pdfjs/hello_world_rotated.pdf` | `test/pdfs/hello_world_rotated.pdf` | Text across five rotated pages |
+| `pdfjs/Type3WordSpacing.pdf` | `test/pdfs/Type3WordSpacing.pdf` | Type 3 word extraction and spacing, tracked in #110 |
 | `tika/testEPUB.epub` | `tika-parser-miscoffice-module` test documents | Chapter spine order, headings, and lists |
 | `tika/testEXCEL_signed.xlsx` | `tika-parser-microsoft-module` test documents | Workbook with a digital-signature relationship |
 | `readability/dev418.html` | `test/test-pages/dev418/source.html` | Article and section headings |
@@ -30,6 +35,8 @@ The three csv-spectrum `*_crlf.csv` fixtures have CRLF line endings, including i
   NOTICE: Apache POI, Copyright 2003–2026 The Apache Software Foundation. This product includes software developed at [The Apache Software Foundation](https://www.apache.org/).
 - [Apache Tika](https://github.com/apache/tika/tree/867344ffd1309b7e751e197b907fb0dcda19c79e), [Apache License 2.0](LICENSE-Apache-2.0.txt).
   NOTICE: Apache Tika, Copyright 2007–2026 The Apache Software Foundation. This product includes software developed at [The Apache Software Foundation](https://www.apache.org/).
+- [Mozilla pdf.js](https://github.com/mozilla/pdf.js/tree/4c9980324e36fe01d793facd690e014e96911cef), [Apache License 2.0](LICENSE-Apache-2.0.txt).
+- The `Type3WordSpacing.pdf` blob matches [PDF Association’s original Type3Test.pdf](https://github.com/pdf-association/pdf-differences/blob/c69c58e13e4c504df1bcd9683dee26ab698d03c7/Type3WordSpacing/Type3Test.pdf), [Apache License 2.0](LICENSE-Apache-2.0.txt).
 - [Mozilla Readability](https://github.com/mozilla/readability/tree/ab4027a8b37669745016869a37a504727992b2ba), [Apache License 2.0](LICENSE-Apache-2.0.txt).
 
 ### MIT License (python-pptx)
