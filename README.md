@@ -198,7 +198,7 @@ if let table = try editor.tables(in: workbook).first(where: { $0.name == "Foreca
 }
 ```
 
-The editor supports directly placed tables in flat Numbers ZIP packages with loose IWA components. It writes finite Decimal128 numeric literals through Foundation `Decimal` and nonempty UTF-8 text up to 32,768 bytes for single-use plain-text entries. It requires a modern version 5 cell with a blank legacy record. Formula cells, shared text entries, rich text, controls, and other storage layouts require a different editing workflow.
+The editor supports directly placed tables in flat Numbers ZIP packages with loose IWA components. It writes finite Decimal128 numeric literals through Foundation `Decimal` and nonempty UTF-8 text up to 32,768 bytes for plain-text entries. When cells share one string key, the editor redirects the selected cell to a matching key or allocates one for its replacement. It requires a modern version 5 cell with a blank legacy record. Formula cells, rich text, controls, and other storage layouts require a different editing workflow.
 
 Edits retain display formats and formula definitions. Numbers 16.0 recalculated a dependent formula when reopening the edited fixture. When a changed header supplied a formula label, Numbers displayed the underlying cell address. Data-only readers use the stored formula results until a spreadsheet application recalculates the workbook.
 

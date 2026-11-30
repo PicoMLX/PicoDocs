@@ -103,6 +103,88 @@ struct NumbersCellEditorTests {
         #expect(try Self.changedMembers(expanded, shortened) == [Self.forecastStrings])
     }
 
+    @Test(arguments: ["North Annex", "South"])
+    func editsOnlyTheSelectedSharedTextCell(_ replacement: String) throws {
+        let source = try Self.sharedFixture()
+        let editor = NumbersCellEditor()
+        let tables = try editor.tables(in: source)
+        let forecast = try #require(tables.first { $0.name == "Forecast" })
+        let reserve = try #require(tables.first { $0.name == "Reserve" })
+        let first = Self.address(forecast, column: 1)
+        let target = Self.address(forecast, column: 4)
+        let existing = Self.address(forecast, column: 4, row: 3)
+        let reserveLabel = Self.address(reserve, column: 1)
+        let before = try Self.forecastStringEntries(in: source)
+        let north = try #require(before["North"])
+        let south = try #require(before["South"])
+        #expect(north.count == 2)
+        #expect(south.count == 1)
+        #expect(try editor.value(at: first, in: source) == .text("North"))
+        #expect(try editor.value(at: target, in: source) == .text("North"))
+
+        let edited = try editor.applyEdits([
+            .init(address: target, expected: .text("North"), replacement: .text(replacement)),
+        ], to: source)
+
+        #expect(try editor.value(at: first, in: edited) == .text("North"))
+        #expect(try editor.value(at: target, in: edited) == .text(replacement))
+        #expect(try editor.value(at: existing, in: edited) == .text("South"))
+        #expect(try editor.value(at: reserveLabel, in: edited) == .text("North"))
+        #expect(try Self.changedMembers(source, edited) == [Self.forecastTile, Self.forecastStrings])
+
+        let after = try Self.forecastStringEntries(in: edited)
+        #expect(after["North"] == NativeStringEntry(key: north.key, count: 1))
+        #expect(after["South"] == NativeStringEntry(key: south.key, count: replacement == "South" ? 2 : 1))
+        let assigned = try #require(after[replacement])
+        if replacement != "South" {
+            #expect(assigned.key != north.key)
+            #expect(assigned.key != south.key)
+            #expect(assigned.count == 1)
+        }
+
+        let originalTile = try IWAEditingPackage(source).stream(at: Self.forecastTile)
+        let editedTile = try IWAEditingPackage(edited).stream(at: Self.forecastTile)
+        let key = try Self.forecastCellPayload(in: originalTile, row: 2, column: 4, byteCount: 4)
+        try #require(originalTile.count == editedTile.count)
+        #expect(Self.littleEndianKey(originalTile[key]) == north.key)
+        #expect(Self.littleEndianKey(editedTile[key]) == assigned.key)
+        #expect(editedTile[..<key.lowerBound] == originalTile[..<key.lowerBound])
+        #expect(editedTile[key.upperBound...] == originalTile[key.upperBound...])
+    }
+
+    @Test func sharedTextBatchUsesOriginalValuesAndCommitsTogether() throws {
+        let source = try Self.sharedFixture()
+        let editor = NumbersCellEditor()
+        let forecast = try #require(try editor.tables(in: source).first { $0.name == "Forecast" })
+        let first = Self.address(forecast, column: 1)
+        let second = Self.address(forecast, column: 4)
+        let third = Self.address(forecast, column: 4, row: 3)
+        let firstEdit = NumbersCellEditor.Edit(address: first, expected: .text("North"), replacement: .text("South"))
+
+        #expect(throws: NumbersCellEditor.EditError.staleValue) {
+            _ = try editor.applyEdits([
+                firstEdit,
+                .init(address: second, expected: .text("South"), replacement: .text("North Annex")),
+            ], to: source)
+        }
+        #expect(try editor.value(at: first, in: source) == .text("North"))
+        #expect(try editor.value(at: second, in: source) == .text("North"))
+
+        let edited = try editor.applyEdits([
+            firstEdit,
+            .init(address: second, expected: .text("North"), replacement: .text("North Annex")),
+            .init(address: third, expected: .text("South"), replacement: .text("North")),
+        ], to: source)
+        #expect(try editor.value(at: first, in: edited) == .text("South"))
+        #expect(try editor.value(at: second, in: edited) == .text("North Annex"))
+        #expect(try editor.value(at: third, in: edited) == .text("North"))
+        let entries = try Self.forecastStringEntries(in: edited)
+        #expect(entries["North"]?.count == 1)
+        #expect(entries["South"]?.count == 1)
+        #expect(entries["North Annex"]?.count == 1)
+        #expect(try Self.changedMembers(source, edited) == [Self.forecastTile, Self.forecastStrings])
+    }
+
     @Test(arguments: [117, 121])
     func updatesNestedWireLengthPrefixes(_ padding: Int) throws {
         let payload = [UInt8](repeating: 0x41, count: 127)
@@ -138,8 +220,14 @@ struct NumbersCellEditorTests {
         try Fixture.data("numbers-editor-formatted-stations", "numbers")
     }
 
-    private static func address(_ table: NumbersCellReader.Table, column: Int) -> NumbersCellEditor.Address {
-        .init(sheetID: table.sheetID, modelID: table.modelID, row: 2, column: column)
+    private static func sharedFixture() throws -> Data {
+        // Saved in Apple Numbers 16.0. Forecast A2 and D2 share "North"; D3
+        // references "South", and Reserve has an independent "North" entry.
+        try Fixture.data("numbers-editor-shared-stations", "numbers")
+    }
+
+    private static func address(_ table: NumbersCellReader.Table, column: Int, row: Int = 2) -> NumbersCellEditor.Address {
+        .init(sheetID: table.sheetID, modelID: table.modelID, row: row, column: column)
     }
 
     private static func changedMembers(_ source: Data, _ edited: Data) throws -> Set<String> {
@@ -162,18 +250,51 @@ struct NumbersCellEditorTests {
     }
 
     private static func forecastNumericPayload(in stream: [UInt8]) throws -> Range<Int> {
+        try forecastCellPayload(in: stream, row: 2, column: 2, byteCount: 16)
+    }
+
+    private static func forecastCellPayload(
+        in stream: [UInt8], row index: Int, column: Int, byteCount: Int
+    ) throws -> Range<Int> {
         let records = try IWAEditWire.objects(in: stream)
         let tile = try #require(records.first { $0.type == 6002 })
         let fields = try IWAEditWire.fields(in: stream, range: tile.payload)
         let rows = try fields.filter { $0.number == 5 }.map { try IWAEditWire.fields(in: stream, range: $0.value) }
-        let row = try #require(rows.first { $0.contains { $0.number == 1 && $0.scalar == 1 } })
+        let row = try #require(rows.first { $0.contains { $0.number == 1 && $0.scalar == UInt64(index - 1) } })
         let buffer = try #require(row.first { $0.number == 6 })
         let offsets = try #require(row.first { $0.number == 7 })
-        try #require(offsets.value.count >= 4)
-        let offset = offsets.value.lowerBound + 2 // B2's little-endian tile offset
+        try #require(offsets.value.count >= column * 2)
+        let offset = offsets.value.lowerBound + (column - 1) * 2
         let cell = buffer.value.lowerBound + Int(stream[offset]) + (Int(stream[offset + 1]) << 8)
-        let decimal = (cell + 12)..<(cell + 28)
-        try #require(decimal.upperBound <= buffer.value.upperBound)
-        return decimal
+        let payload = (cell + 12)..<(cell + 12 + byteCount)
+        try #require(payload.upperBound <= buffer.value.upperBound)
+        return payload
+    }
+
+    private struct NativeStringEntry: Equatable {
+        let key: UInt64
+        let count: UInt64
+    }
+
+    private static func forecastStringEntries(in data: Data) throws -> [String: NativeStringEntry] {
+        let bytes = try IWAEditingPackage(data).stream(at: forecastStrings)
+        let list = try #require(try IWAEditWire.objects(in: bytes).first { $0.type == 6005 })
+        let fields = try IWAEditWire.fields(in: bytes, range: list.payload)
+        var entries: [String: NativeStringEntry] = [:]
+        for item in fields where item.number == 3 {
+            let entry = try IWAEditWire.fields(in: bytes, range: item.value)
+            let key = try #require(entry.first { $0.number == 1 }?.scalar)
+            let count = try #require(entry.first { $0.number == 2 }?.scalar)
+            let value = try #require(entry.first { $0.number == 3 })
+            let text = try #require(String(bytes: bytes[value.value], encoding: .utf8))
+            if count > 0 {
+                #expect(entries.updateValue(NativeStringEntry(key: key, count: count), forKey: text) == nil)
+            }
+        }
+        return entries
+    }
+
+    private static func littleEndianKey(_ bytes: ArraySlice<UInt8>) -> UInt64 {
+        bytes.enumerated().reduce(0) { $0 | (UInt64($1.element) << (8 * $1.offset)) }
     }
 }
