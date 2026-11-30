@@ -507,6 +507,14 @@ struct ConverterTests {
         let code = "`" + literal + "`"
         let literalCode = try await PicoDocsEngine.convert(data: Data(code.utf8), filename: "code.txt")
         #expect(try DocumentRenderer.render(literalCode, to: .html).contains("<code>" + literal + "</code>"))
+
+        let display = #"""
+        $$\foo
+
+        \bar$$
+        """#
+        let literalDisplay = try await PicoDocsEngine.convert(data: Data(display.utf8), filename: "display.txt")
+        #expect(try DocumentRenderer.render(literalDisplay, to: .plaintext) == display)
     }
 
     @Test("EPUB converts spine chapters and reads metadata")

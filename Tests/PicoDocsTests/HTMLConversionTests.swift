@@ -28,6 +28,44 @@ struct HTMLConversionTests {
         ).markdown()
     }
 
+    @Test func preformattedTableCellsKeepRowsAndFollowingContent() async throws {
+        let html = """
+        <p>Before the table.</p>
+        <table>
+          <tr><th>Kind</th><th>Value</th></tr>
+          <tr><td>Multiline</td><td><div><pre><code>  left | right
+         next  row  </code></pre></div></td></tr>
+          <tr><td>Inline</td><td><code> keep  me </code></td></tr>
+          <tr><td>Empty</td><td><pre><code></code></pre></td></tr>
+          <tr><td>Final</td><td>still here</td></tr>
+        </table>
+        <p>Following content.</p>
+        <pre><code>outside
+          indent</code></pre>
+        """
+        let result = try await PicoDocsEngine.convert(data: Data(html.utf8), filename: "cells.html", enhanceReadability: false)
+        let table = #"""
+        | Kind | Value |
+        | --- | --- |
+        | Multiline | `   left \| right  next  row   ` |
+        | Inline | `  keep  me  ` |
+        | Empty |  |
+        | Final | still here |
+        """#
+        let markdown = result.markdown()
+        #expect(markdown.contains(table))
+        #expect(markdown.contains("Following content."))
+        #expect(markdown.contains("```\noutside\n  indent\n```"))
+
+        let rendered = try DocumentRenderer.render(result, to: .html)
+        #expect(rendered.contains("<td>Multiline</td><td><code>  left | right  next  row  </code></td>"))
+        #expect(rendered.contains("<td>Inline</td><td><code> keep  me </code></td>"))
+        #expect(rendered.contains("<td>Empty</td><td></td>"))
+        #expect(rendered.contains("<td>Final</td><td>still here</td>"))
+        #expect(rendered.contains("<p>Following content.</p>"))
+        #expect(rendered.contains("<pre><code>outside\n  indent</code></pre>"))
+    }
+
     @Test("Headings and emphasis become Markdown")
     func headingsAndEmphasis() async throws {
         let md = try await fullBodyMarkdown(

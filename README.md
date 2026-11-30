@@ -38,7 +38,7 @@ Imports produce ordered sections with source information, such as chapters for E
 | PPTX | Slides, tables, images, and speaker notes | Yes | Literal runs in slide titles and text shapes |
 | Pages (iWork ’13+) | Yes | — | Limited main-body text replacements |
 | Keynote (iWork ’13+) | Yes | — | Limited slide label replacements |
-| Numbers (iWork ’13+) | Sheets and tables | — | Read-only lookup of supported text cells |
+| Numbers (iWork ’13+) | Sheets and tables | Supported native cells | — |
 | RTF | Yes | With AppKit or UIKit | — |
 | PDF | With PDFKit. Scanned pages use Vision where available | — | — |
 | Images | Text recognition with Vision | — | — |
@@ -68,6 +68,36 @@ try await doc.fetch()
 try await doc.parse()
 print(doc.exportedContent?.joined(separator: "\n\n") ?? "")
 ```
+
+## Choosing Vision OCR languages
+
+PicoDocs uses the system Vision defaults when no languages are supplied. To opt
+in to particular languages, check the identifiers supported by the current
+Vision request and pass them in priority order. An opt-in still runs one
+recognition request per OCR page.
+
+Register the configured service for images and scanned PDFs on macOS.
+
+```swift
+if try VisionOCRService.supportedRecognitionLanguages().contains("ar-SA") {
+    let ocr = VisionOCRService(recognitionLanguages: ["ar-SA"])
+    let registry = DocumentConverterRegistry.default
+        .registering(ImageOCRConverter(ocr: ocr), priority: -1)
+        .registering(PDFConverter(ocr: ocr), priority: -1)
+    let text = try await PicoDocsEngine.export(
+        data: imageBytes, filename: "scan.tif", to: .plaintext, registry: registry
+    )
+}
+```
+
+The pinned Tesseract Arabic fixture verifies the `ar-SA` opt-in on systems that
+support it. Default multilingual recognition and Hebrew coverage are tracked in
+[#119](https://github.com/PicoMLX/PicoDocs/issues/119).
+
+The [optional MLX backend](Extras/PicoDocsMLXOCR/README.md) infers the language
+from the image. Its pinned 4-bit checkpoint read `العربي` from the Tesseract
+Arabic fixture and produced Hebrew text with transcription errors on the Hebrew
+fixture.
 
 ## Exporting (Markdown / LLM output → office files)
 
@@ -151,6 +181,26 @@ Each replacement covers one complete literal run in a top-level title or text sh
 For eligible flat Keynote files with loose `Index/*.iwa` components, `KeynoteTextEditor.textObjects(in:)` lists supported labels with their slide and object IDs. Pass one of those objects and the original file bytes to `replacingText(in:with:in:)`. The editor checks the original label and accepts whole, single-run printable ASCII replacements of equal length. Existing previews are copied.
 
 `NumbersCellReader(data:)` lists tables with their sheet and table IDs. Its `text(sheetID:modelID:row:column:)` method looks up supported inline text using one-based coordinates.
+
+### Numbers cells
+
+Use `NumbersCellEditor` with the sheet and table IDs returned by `tables(in:)` and one-based row and column coordinates. Each edit supplies the expected literal, and a batch of up to 256 edits validates against the original workbook before returning any changed bytes.
+
+```swift
+let editor = NumbersCellEditor()
+if let table = try editor.tables(in: workbook).first(where: { $0.name == "Forecast" }) {
+    let address = NumbersCellEditor.Address(sheetID: table.sheetID, modelID: table.modelID, row: 2, column: 2)
+    let oldValue = try editor.value(at: address, in: workbook)
+    let revised = try editor.applyEdits([
+        .init(address: address, expected: .number(12.25), replacement: .number(18.75)),
+    ], to: workbook)
+    try revised.write(to: outputURL, options: .atomic)
+}
+```
+
+The editor supports directly placed tables in flat Numbers ZIP packages with loose IWA components. It writes finite Decimal128 numeric literals through Foundation `Decimal` and nonempty UTF-8 text up to 32,768 bytes for single-use plain-text entries. It requires a modern version 5 cell with a blank legacy record. Formula cells, shared text entries, rich text, controls, and other storage layouts require a different editing workflow.
+
+Edits retain display formats and formula definitions. Numbers 16.0 recalculated a dependent formula when reopening the edited fixture. When a changed header supplied a formula label, Numbers displayed the underlying cell address. Data-only readers use the stored formula results until a spreadsheet application recalculates the workbook.
 
 ### Excel cells
 

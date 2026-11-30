@@ -46,6 +46,10 @@ public struct PDFConverter: DocumentConverter {
         }
 
         var sections: [DocumentSection] = []
+        var structuredIndices = Set<Int>()
+        #if canImport(Vision)
+        var markdown = OCRMarkdown()
+        #endif
         // First per-page OCR failure, if any (see the OCR fallback below).
         // Surfaced only when nothing else was extracted, so a real Vision error
         // isn't reported as a misleading `emptyDocument`.
@@ -83,27 +87,30 @@ public struct PDFConverter: DocumentConverter {
             #if canImport(Vision)
             if info.enableOCR {
                 let boxedPage = UnsafeSendableBox(page)
+                let result: OCRResult
                 do {
                     let image = try await VisionOCRService.runOffCooperativePool {
                         Self.renderImage(of: boxedPage.value, dpi: Self.ocrRenderDPI)
                     }
                     try Task.checkCancellation()
                     guard let image else { continue }
-                    let ocrText = try await ocr.recognizeText(in: image, languages: nil)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    try Task.checkCancellation()
-                    if !ocrText.isEmpty {
-                        sections.append(DocumentSection(
-                            kind: .body,
-                            markdown: ocrText,
-                            pageRange: pageNumber...pageNumber,
-                            metadata: ["extractionMethod": ocr is VisionOCRService ? "vision-ocr" : "ocr"]
-                        ))
-                    }
+                    result = try await ocr.recognize(in: image, languages: nil)
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
                     firstOCRError = firstOCRError ?? error
+                    continue
+                }
+                try Task.checkCancellation()
+                let content = try markdown.project(result, pageNumber: pageNumber)
+                if !content.text.isEmpty {
+                    if content.structured { structuredIndices.insert(sections.count) }
+                    sections.append(DocumentSection(
+                        kind: .body,
+                        markdown: content.text,
+                        pageRange: pageNumber...pageNumber,
+                        metadata: ["extractionMethod": ocr is VisionOCRService ? "vision-ocr" : "ocr"]
+                    ))
                 }
             }
             #endif
@@ -124,7 +131,7 @@ public struct PDFConverter: DocumentConverter {
         return ConverterResult(
             title: (title?.isEmpty == false) ? title : info.filename,
             author: (author?.isEmpty == false) ? author : nil,
-            sections: MarkdownLiteral.escapeSectionBackslashes(sections)
+            sections: MarkdownLiteral.escapeSectionBackslashes(sections, preservingMarkdownAt: structuredIndices)
         )
     }
 

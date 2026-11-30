@@ -558,9 +558,7 @@ public struct RTFConverter: DocumentConverter {
         guard !run.text.isEmpty else { return "" }
         if run.code {
             let text = run.text
-            let delimiter = String(repeating: "`", count: max(1, (text.split(whereSeparator: { $0 != "`" }).map(\.count).max() ?? 0) + 1))
-            let padding = text.hasPrefix("`") || text.hasSuffix("`") || (text.hasPrefix(" ") && text.hasSuffix(" ") && text.contains(where: { $0 != " " })) ? " " : ""
-            var fragment = delimiter + padding + text + padding + delimiter
+            var fragment = MarkdownLiteral.inlineCode(text)
             if run.italic { fragment = "*" + fragment + "*" }
             if run.bold { fragment = "**" + fragment + "**" }
             return fragment

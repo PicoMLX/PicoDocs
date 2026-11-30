@@ -40,18 +40,26 @@ public enum DocumentRenderer {
     }
 
     /// Charge line-array/string slots before footnote and block parsing split
-    /// input. Both passes retain line strings; byte-only limits miss empty lines.
-    static func preflightRenderInput(_ result: ConverterResult, maximumBytes: Int = 64 * 1024 * 1024, maximumLines: Int = 100_000, markdownFallbackOnly: Bool = false, checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws {
-        guard maximumBytes >= 0, maximumLines > 0 else { throw PicoDocsError.fileCorrupted }
-        var remaining = maximumBytes, lines = 1, sections = 0
-        for section in result.sections where section.kind != .image {
+    /// input. Both passes retain line strings, even for empty lines.
+    struct InputBudget {
+        private var remaining: Int
+        private var lines = 1
+        private var hasSection = false
+        private let maximumLines: Int
+
+        init(maximumBytes: Int = 64 * 1024 * 1024, maximumLines: Int = 100_000) {
+            remaining = maximumBytes
+            self.maximumLines = maximumLines
+        }
+
+        mutating func append(_ markdown: String, checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws {
             try checkCancellation()
-            if markdownFallbackOnly, let csv = section.metadata["csv"], !csv.isEmpty { continue }
-            let bytes = section.markdown.utf8.count
-            guard bytes <= remaining else { throw PicoDocsError.fileCorrupted }
-            remaining -= bytes
+            let bytes = markdown.utf8.count
+            guard maximumLines > 0, bytes <= remaining else { throw PicoDocsError.fileCorrupted }
+            var remaining = self.remaining - bytes
+            var lines = self.lines
             var previousWasCR = false
-            for (offset, byte) in section.markdown.utf8.enumerated() {
+            for (offset, byte) in markdown.utf8.enumerated() {
                 if offset.isMultiple(of: 4096) { try checkCancellation() }
                 if byte == 13 || (byte == 10 && !previousWasCR) {
                     guard lines < maximumLines else { throw PicoDocsError.fileCorrupted }
@@ -59,14 +67,34 @@ public enum DocumentRenderer {
                 }
                 previousWasCR = byte == 13
             }
-            if sections > 0 {
+            if hasSection {
                 guard lines <= maximumLines - 2, remaining >= 2 else { throw PicoDocsError.fileCorrupted }
-                lines += 2; remaining -= 2
+                lines += 2
+                remaining -= 2
             }
-            sections += 1
+            guard lines <= remaining / 256 else { throw PicoDocsError.fileCorrupted }
+            self.remaining = remaining
+            self.lines = lines
+            hasSection = true
+        }
+
+        func validate() throws {
+            guard maximumLines > 0, lines <= remaining / 256 else { throw PicoDocsError.fileCorrupted }
+        }
+    }
+
+    static func preflightRenderInput(_ result: ConverterResult, maximumBytes: Int = 64 * 1024 * 1024, maximumLines: Int = 100_000, markdownFallbackOnly: Bool = false, checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws {
+        guard maximumBytes >= 0, maximumLines > 0 else { throw PicoDocsError.fileCorrupted }
+        var budget = InputBudget(maximumBytes: maximumBytes, maximumLines: maximumLines)
+        for section in result.sections where section.kind != .image {
+            if markdownFallbackOnly, let csv = section.metadata["csv"], !csv.isEmpty {
+                try checkCancellation()
+                continue
+            }
+            try budget.append(section.markdown, checkCancellation: checkCancellation)
         }
         try checkCancellation()
-        guard lines <= remaining / 256 else { throw PicoDocsError.fileCorrupted }
+        try budget.validate()
     }
 
     /// Only a producer that owns preserved-space metadata can introduce internal
@@ -204,12 +232,18 @@ public enum DocumentRenderer {
 
     // MARK: - HTML
 
-    private static func renderHTML(_ result: ConverterResult) throws -> String {
+    /// Used only in the internal OCR projection. Raw markup cannot provide
+    /// this attribute because the projection strips source tag attributes.
+    static let ocrTeXAttribute = "data-picodocs-tex"
+
+    /// The optional projection is used only for HTML that will be parsed and
+    /// sanitized internally. It receives prose with code and links set aside.
+    static func renderHTML(_ result: ConverterResult, projectInlineMarkup: ((String, Int) throws -> String)? = nil) throws -> String {
         try preflightRenderInput(result)
         let (bodyMarkdown, notes) = extractFootnotes(try renderMarkdown(result))
         let parsed = parseBlocks(bodyMarkdown)
         let numbers = try footnoteNumbers(blocks: parsed, notes: notes, maximumProtectedBytes: 64 * 1024 * 1024)
-        let budget = HTMLBudget()
+        let budget = HTMLBudget(projectInlineMarkup: projectInlineMarkup)
         let blocks = try htmlBlocks(parsed, footnoteNumbers: numbers, budget: budget)
         var bodyHTML = blocks.joined(separator: "\n")
         let footnotes = try footnotesHTML(notes: notes, numbers: numbers, budget: budget)
@@ -829,7 +863,7 @@ public enum DocumentRenderer {
     /// (or alt text) containing emphasis characters isn't rewritten inside the
     /// generated attribute. Handles CommonMark angle-bracket destinations
     /// `(<url with spaces (and parens)>)` that WordConverter emits.
-    private static func extractLinks(_ text: String) -> (text: String, links: [InlineLink]) {
+    private static func extractLinks(_ text: String, includeAutolinks: Bool = false) -> (text: String, links: [InlineLink]) {
         var links: [InlineLink] = []
         let destination = #"\((?:<([^>]+)>|([^)]+))\)"#
         let linkedImagePattern = #"\[!\[([^\]]*)\]"# + destination + #"\]"# + destination
@@ -846,18 +880,25 @@ public enum DocumentRenderer {
             }
         }
         afterImages += source.substring(from: offset)
-        let pattern = "(!)?\\[([^\\]]*)\\]\\((?:<([^>]+)>|([^)]+))\\)"
+        let autolink = #"|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^<> \t\r\n]+|[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9.-]+)>"#
+        let pattern = #"(!)?\[([^\]]*)\]\((?:<([^>]+)>|([^)]+))\)"# + (includeAutolinks ? autolink : "")
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return (text, []) }
         let ns = afterImages as NSString
         var result = ""
         var last = 0
         for match in regex.matches(in: afterImages, range: NSRange(location: 0, length: ns.length)) {
             result += ns.substring(with: NSRange(location: last, length: match.range.location - last))
-            let isImage = match.range(at: 1).location != NSNotFound
-            let label = nsSubstring(ns, match.range(at: 2))
-            let url = match.range(at: 3).location != NSNotFound ? nsSubstring(ns, match.range(at: 3)) : nsSubstring(ns, match.range(at: 4))
             result += "\(linkOpen)\(links.count)\(linkClose)"
-            links.append(InlineLink(label: label, url: url, isImage: isImage))
+            if includeAutolinks, match.range(at: 5).location != NSNotFound {
+                let address = nsSubstring(ns, match.range(at: 5))
+                let url = address.contains(":") ? address : "mailto:" + address
+                links.append(InlineLink(label: address, url: url, isImage: false))
+            } else {
+                let isImage = match.range(at: 1).location != NSNotFound
+                let label = nsSubstring(ns, match.range(at: 2))
+                let url = match.range(at: 3).location != NSNotFound ? nsSubstring(ns, match.range(at: 3)) : nsSubstring(ns, match.range(at: 4))
+                links.append(InlineLink(label: label, url: url, isImage: isImage))
+            }
             last = match.range.location + match.range.length
         }
         result += ns.substring(with: NSRange(location: last, length: ns.length - last))
@@ -871,15 +912,24 @@ public enum DocumentRenderer {
     /// Converts inline Markdown to HTML. Code spans and links/images are pulled
     /// out first (so their contents/URLs aren't touched by escaping or emphasis),
     /// the remaining text is HTML-escaped and emphasized, then they're restored.
-    private final class HTMLBudget { var remaining = 64 * 1024 * 1024 }
+    private final class HTMLBudget {
+        var remaining = 64 * 1024 * 1024
+        let projectInlineMarkup: ((String, Int) throws -> String)?
+
+        init(projectInlineMarkup: ((String, Int) throws -> String)?) {
+            self.projectInlineMarkup = projectInlineMarkup
+        }
+    }
 
     private static func inlineHTML(_ text: String, footnoteNumbers: [String: Int] = [:],
                                    breakParagraphLines: Bool = false, budget: HTMLBudget) throws -> String {
         _ = try inlineSentinelByteCount(text, maximumBytes: budget.remaining)
         let (afterCode, spans) = extractCodeSpans(text)
         let protected = try boundedProtectEscapes(afterCode, maximumBytes: budget.remaining)
-        let (afterLinks, links) = extractLinks(protected)
-        var result = applyEmphasisHTML(try boundedEscapeHTML(afterLinks, maximumBytes: budget.remaining))
+        let (afterLinks, links) = extractLinks(protected, includeAutolinks: budget.projectInlineMarkup != nil)
+        let escaped = try budget.projectInlineMarkup?(afterLinks, budget.remaining)
+            ?? boundedEscapeHTML(afterLinks, maximumBytes: budget.remaining)
+        var result = applyEmphasisHTML(escaped)
         // Footnote references: `[^id]` -> a superscript link. Done here, where code
         // spans are already placeholders, so markers inside code are not touched
         // (code blocks never reach inlineHTML). The id is HTML-escaped for attribute
@@ -923,11 +973,18 @@ public enum DocumentRenderer {
         if breakParagraphLines { result = result.replacingOccurrences(of: "\n", with: "<br>\n") }
         var literalHTML: [String] = [], literalBytes = 0
         for span in spans {
-            let wrapperBytes = span.isCode ? 13 : 0
-            let remaining = budget.remaining - literalBytes - wrapperBytes
+            let opening: String, closing: String
+            if span.isCode {
+                opening = "<code>"; closing = "</code>"
+            } else if budget.projectInlineMarkup != nil {
+                opening = "<span \(ocrTeXAttribute)>"; closing = "</span>"
+            } else {
+                opening = ""; closing = ""
+            }
+            let remaining = budget.remaining - literalBytes - opening.utf8.count - closing.utf8.count
             guard remaining >= 0 else { throw PicoDocsError.fileCorrupted }
             let escaped = try boundedEscapeHTML(span.text, maximumBytes: remaining)
-            let fragment = span.isCode ? "<code>\(escaped)</code>" : escaped
+            let fragment = opening + escaped + closing
             literalBytes += fragment.utf8.count
             literalHTML.append(fragment)
         }

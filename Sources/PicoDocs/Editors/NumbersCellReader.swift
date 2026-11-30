@@ -20,14 +20,21 @@ public struct NumbersCellReader: Sendable {
 
     public let tables: [Table]
     private let objects: [UInt64: IWAArchive.Object]
+    private let editingRecords: [UInt64: (path: String, owners: Set<UInt64>)]
 
     public init(data: Data) throws {
-        let package = try IWAEditingPackage(data)
+        try self.init(package: IWAEditingPackage(data), editing: false)
+    }
+
+    init(package: IWAEditingPackage, editing: Bool) throws {
         let budget = IWAObjectBudget()
         var remaining = 128 << 20
         var objects: [UInt64: IWAArchive.Object] = [:]
         var documents: [IWAArchive.Object] = []
         var ambiguous: Set<UInt64> = []
+        var locations: [UInt64: String] = [:]
+        var owners: [UInt64: Set<UInt64>] = [:]
+        var remainingReferences = 512 * 1024
         for path in package.paths {
             let stream = try package.stream(at: path)
             guard stream.count <= remaining else { throw LookupError.unsupportedStorage }
@@ -38,6 +45,14 @@ public struct NumbersCellReader: Sendable {
                                                payload: Array(stream[record.payload]), references: [])
                 if objects.updateValue(object, forKey: object.identifier) != nil { ambiguous.insert(object.identifier) }
                 if path == "Index/Document.iwa", object.type == 1 { documents.append(object) }
+                if editing {
+                    guard record.references.count <= remainingReferences else { throw LookupError.unsupportedStorage }
+                    remainingReferences -= record.references.count
+                    if [6002, 6005].contains(record.type) { locations[record.identifier] = path }
+                    if record.type == 6001 || record.type == 6316 {
+                        for reference in record.references { owners[reference, default: []].insert(record.identifier) }
+                    }
+                }
             }
             try budget.check()
         }
@@ -71,27 +86,18 @@ public struct NumbersCellReader: Sendable {
         }
         self.tables = result
         self.objects = objects
+        self.editingRecords = Dictionary(uniqueKeysWithValues: locations.compactMap { id, path in
+            guard !ambiguous.contains(id) else { return nil }
+            return (id, (path, owners[id] ?? []))
+        })
     }
 
     /// Returns the exact stored inline string, or nil for an absent cell in a decoded row.
     /// Other value types, formula records, and unknown layouts throw unsupportedStorage.
     public func text(sheetID: UInt64, modelID: UInt64, row: Int, column: Int) throws -> String? {
-        guard let table = tables.first(where: { $0.sheetID == sheetID && $0.modelID == modelID }),
-              let model = objects[modelID] else { throw LookupError.unknownTable }
-        guard row > 0, row <= table.rows, column > 0, column <= table.columns else { throw LookupError.coordinateOutOfBounds }
         let budget = IWAObjectBudget()
-        let store = try Message(model.payload, budget).message(4)
-        let storage = try store.message(3)
-        let size = try storage.integer(2)
-        guard size > 0 else { throw LookupError.unsupportedStorage }
-        let index = UInt64(row - 1)
-        let entries = try storage.messages(1).filter { try $0.integer(1) == index / size }
-        guard entries.count == 1, let tile = try objects[entries[0].message(2).integer(1)], tile.type == 6002 else {
-            throw LookupError.unsupportedStorage
-        }
-        let rows = try Message(tile.payload, budget).messages(5).filter { try $0.integer(1) == index % size }
-        guard rows.count == 1 else { throw LookupError.unsupportedStorage }
-        let rowFields = rows[0]
+        let location = try locate(sheetID: sheetID, modelID: modelID, row: row, column: column, budget: budget)
+        let rowFields = location.fields
         guard try rowFields.integer(5) == 5, rowFields.values[8] == nil else { throw LookupError.unsupportedStorage }
         let offsets = try rowFields.bytes(7)
         let buffer = try rowFields.bytes(6)
@@ -117,12 +123,54 @@ public struct NumbersCellReader: Sendable {
         let flags = word(start + 8)
         guard flags & 8 != 0, flags & ~UInt64(0x21468) == 0 else { throw LookupError.unsupportedStorage }
         let key = word(start + 12)
-        guard let list = try objects[store.message(4).integer(1)], list.type == 6005 else { throw LookupError.unsupportedStorage }
+        guard let list = try objects[location.store.message(4).integer(1)], list.type == 6005 else { throw LookupError.unsupportedStorage }
         let strings = try Message(list.payload, budget)
         guard try strings.integer(1) == 1 else { throw LookupError.unsupportedStorage }
         let matches = try strings.messages(3).filter { try $0.integer(1) == key }
         guard matches.count == 1 else { throw LookupError.unsupportedStorage }
         return try matches[0].string(3)
+    }
+
+    struct EditLocation {
+        let tileID: UInt64
+        let tilePath: String
+        let localRow: UInt64
+        let stringTable: (id: UInt64, path: String)?
+    }
+
+    func editLocation(sheetID: UInt64, modelID: UInt64, row: Int, column: Int) throws -> EditLocation {
+        let target = try locate(sheetID: sheetID, modelID: modelID, row: row, column: column, budget: IWAObjectBudget())
+        guard let tile = editingRecords[target.tileID], tile.owners == [modelID] else { throw LookupError.unsupportedStorage }
+        let strings: (UInt64, String)?
+        if target.store.values[4] != nil {
+            let id = try target.store.message(4).integer(1)
+            strings = editingRecords[id].flatMap { $0.owners == [modelID] ? (id, $0.path) : nil }
+        } else {
+            strings = nil
+        }
+        return EditLocation(tileID: target.tileID, tilePath: tile.path, localRow: target.localRow, stringTable: strings)
+    }
+
+    private func locate(sheetID: UInt64, modelID: UInt64, row: Int, column: Int, budget: IWAObjectBudget) throws
+        -> (store: Message, tileID: UInt64, localRow: UInt64, fields: Message) {
+        guard let table = tables.first(where: { $0.sheetID == sheetID && $0.modelID == modelID }),
+              let model = objects[modelID] else { throw LookupError.unknownTable }
+        guard row > 0, row <= table.rows, column > 0, column <= table.columns else { throw LookupError.coordinateOutOfBounds }
+        let store = try Message(model.payload, budget).message(4)
+        let storage = try store.message(3)
+        let size = try storage.integer(2)
+        guard size > 0 else { throw LookupError.unsupportedStorage }
+        let index = UInt64(row - 1)
+        let entries = try storage.messages(1).filter { try $0.integer(1) == index / size }
+        guard entries.count == 1 else { throw LookupError.unsupportedStorage }
+        let tileID = try entries[0].message(2).integer(1)
+        guard let tile = objects[tileID], tile.type == 6002 else {
+            throw LookupError.unsupportedStorage
+        }
+        let localRow = index % size
+        let rows = try Message(tile.payload, budget).messages(5).filter { try $0.integer(1) == localRow }
+        guard rows.count == 1 else { throw LookupError.unsupportedStorage }
+        return (store, tileID, localRow, rows[0])
     }
 
     private struct Message {
