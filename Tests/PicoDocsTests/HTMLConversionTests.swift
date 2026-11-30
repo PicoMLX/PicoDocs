@@ -137,6 +137,20 @@ struct ReadabilityExtractionTests {
         ).markdown()
     }
 
+    @Test("A longer comment thread cannot replace a short article")
+    func readabilityRetriesPreserveShortArticle() async throws {
+        let article = "The market will reopen in the town square on Saturday morning. Local growers and bakers return to their usual stalls for the first time since the renovation. The town has posted a map and confirmed the regular opening hours."
+        let reply = "The unrelated comment thread discussed different roads, parks, school schedules, events, shops, and street names. The replies are long enough to dominate scoring once the comments wrapper is admitted."
+        let replies = String(repeating: "<p>\(reply)</p>", count: 8)
+        let html = "<article class=\"article\"><p>\(article)</p></article><div class=\"comments\"><div>\(replies)</div></div>"
+
+        let markdown = try await readerMarkdown(html)
+        #expect(markdown == article)
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        #expect(readable.textContent == article)
+    }
+
     @Test("Keeps the article body, drops nav and footer boilerplate")
     func dropsBoilerplate() async throws {
         let html = """

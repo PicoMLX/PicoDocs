@@ -56,14 +56,33 @@ enum ReadabilityScorer {
               let first = parseAttempt(document, heuristics: initialHeuristics) else { return nil }
         guard first.readable.length < retryBelowTextLength else { return first }
 
+        let articleText = selectedSemanticArticleText(in: first.article)
         var best = first
         for heuristics in retries {
             guard !Task.isCancelled, let document = try? SwiftSoup.parse(html, baseURI) else { break }
             guard let result = parseAttempt(document, heuristics: heuristics) else { continue }
+            // Relaxing pruning can uncover more text in comments or related
+            // stories. Keep a strict selection that already contains an article
+            // unless the new selection retains its content.
+            if let articleText, !result.readable.textContent.contains(articleText) { continue }
             if result.readable.length >= retryBelowTextLength { return result }
             if result.readable.length > best.readable.length { best = result }
         }
         return best
+    }
+
+    private static func selectedSemanticArticleText(in root: Element) -> String? {
+        var ancestor: Element? = root
+        while let element = ancestor {
+            if element.tagName() == "article" || attr(element, "role") == "article" { return text(root) }
+            ancestor = element.parent()
+        }
+        // Sibling assembly can return a wrapper around the selected article.
+        for element in (try? root.select("article, [role=article]"))?.array() ?? [] {
+            let content = text(element)
+            if content.count >= minArticleTextLength { return content }
+        }
+        return nil
     }
 
     private static func parseAttempt(_ document: Document, heuristics: Heuristics) -> Result? {
