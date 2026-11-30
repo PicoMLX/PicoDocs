@@ -11,7 +11,7 @@ Designed for chat clients and LLM server applications that utilize Retrieval-Aug
 PicoDocs supports and processes a variety of document formats:
 - **File Types**: PDF, ePub, DOCX, XLSX, PPTX, HTML, Markdown, Pages, Keynote, and more.
 - **Text Output**: Render Markdown, HTML, XML, CSV, or plain text. The structured `ConverterResult` is also `Codable`.
-- **In-place Editing**: Preserve formatting when changing supported DOCX text, Pages body text, and Keynote slide labels.
+- **In-place Editing**: Preserve formatting when changing supported DOCX text, Pages body text, Excel cells, PowerPoint text runs, and Keynote slide labels.
 - **Content Cleanup**: Utilizes Readability to clean HTML content, enhancing focus on the main content similar to Safari's Reader View.
 - **OCR**: On-device text recognition (Apple Vision) for standalone images and scanned / image-only PDF pages — no model bundle or cloud service. Enabled by default; toggle with `enableOCR`.
 - **Unicode Sanitization** *(opt-in)*: On request (`sanitizeUnicode: true`), cleans extracted text for LLM/RAG use — canonical (NFC) normalization, removal of invisible/control characters (zero-width, bidi, soft hyphen, BOM), and folding of Unicode whitespace/line separators to ASCII — while preserving visible typography (and ZWJ/ZWNJ joiners). Off by default while it post-processes generated Markdown; per-converter integration is planned.
@@ -35,7 +35,7 @@ Imports produce ordered sections with source information, such as chapters for E
 | --- | --- | --- | --- |
 | DOCX | Yes | Yes | Exact text matches in the main document |
 | XLSX | One section per worksheet | Yes | Addressed text and numeric literals |
-| PPTX | Slides, tables, images, and speaker notes | Yes | — |
+| PPTX | Slides, tables, images, and speaker notes | Yes | Literal runs in slide titles and text shapes |
 | Pages (iWork ’13+) | Yes | — | Limited main-body text replacements |
 | Keynote (iWork ’13+) | Yes | — | Limited slide label replacements |
 | Numbers (iWork ’13+) | Sheets and tables | — | Read-only lookup of supported text cells |
@@ -128,6 +128,22 @@ Notes:
 - For **DOCX**, only `word/document.xml` is rewritten. Every other part of the package is copied
   through byte for byte. Headers, footers, footnotes and text boxes aren't
   editable yet.
+
+### PowerPoint text runs
+
+`PowerPointTextEditor.textRuns(in:)` returns exact text snapshots with native slide and shape IDs and the paragraph and run positions. Keep the snapshot when applying an edit so the library can detect stale text.
+
+```swift
+let editor = PowerPointTextEditor()
+let runs = try editor.textRuns(in: presentation)
+if let title = runs.first(where: { $0.slideNumber == 2 && $0.text == "Forecast" }) {
+    let revised = try editor.applyEdits([
+        .init(run: title, replacement: "Revised forecast"),
+    ], to: presentation)
+}
+```
+
+Each replacement covers one complete literal run in a top-level title or text shape in a UTF-8 Transitional or Strict OOXML slide. Batches of up to 256 edits are atomic. Edits preserve the run's formatting and the content of unrelated package parts. Grouped or inherited shapes, fields, direct or inherited hyperlinks, locked shapes, and signed or edit-restricted decks require a separate editing workflow. Use single-line replacement text within a run.
 
 ### Keynote labels and Numbers lookup
 

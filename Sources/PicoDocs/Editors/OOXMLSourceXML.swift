@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 
 /// Pairs validated XML events with ranges in the original UTF-8 part.
-final class XLSXSourceXML: NSObject, XMLParserDelegate {
+final class OOXMLSourceXML: NSObject, XMLParserDelegate {
     struct Element {
         let name: String
         let qualifiedName: String
@@ -31,21 +31,24 @@ final class XLSXSourceXML: NSObject, XMLParserDelegate {
 
     private typealias Visit = (Element, [Element], Bool) throws -> Void
     private let bytes: [UInt8]
+    private let unsupported: Error
     private let visit: Visit
     private var cursor = 0
     private var elements: [Element] = []
     private var failure: Error?
 
-    static func scan(_ data: Data, visit: @escaping (Element, [Element], Bool) throws -> Void) throws {
+    static func scan(
+        _ data: Data, unsupported: Error, visit: @escaping (Element, [Element], Bool) throws -> Void
+    ) throws {
         try Task.checkCancellation()
         guard PowerPointXML.lexicalPreflight(data, maximumAttributeBytes: data.count) else {
             try Task.checkCancellation()
             throw PicoDocsError.fileCorrupted
         }
         guard String(data: data, encoding: .utf8) != nil else {
-            throw XLSXCellEditor.EditError.unsupportedWorkbook
+            throw unsupported
         }
-        let delegate = XLSXSourceXML(bytes: Array(data), visit: visit)
+        let delegate = OOXMLSourceXML(bytes: Array(data), unsupported: unsupported, visit: visit)
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true
         parser.shouldResolveExternalEntities = false
@@ -56,8 +59,9 @@ final class XLSXSourceXML: NSObject, XMLParserDelegate {
         guard valid, delegate.elements.isEmpty else { throw PicoDocsError.fileCorrupted }
     }
 
-    private init(bytes: [UInt8], visit: @escaping Visit) {
+    private init(bytes: [UInt8], unsupported: Error, visit: @escaping Visit) {
         self.bytes = bytes
+        self.unsupported = unsupported
         self.visit = visit
     }
 
@@ -89,10 +93,9 @@ final class XLSXSourceXML: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
         guard let element = elements.last, element.name == "v" || element.name == "t" else { return }
-        // Edited text is capped by Excel's cell limit. Keep a small allowance
-        // for the underlying SpreadsheetML escape tokens.
+        // Bound one editable text element, including escaped Office text.
         guard string.utf8.count <= 32_767 * 14 - element.text.utf8.count else {
-            abort(parser, XLSXCellEditor.EditError.unsupportedWorkbook)
+            abort(parser, unsupported)
             return
         }
         elements[elements.count - 1].text.append(string)
@@ -119,7 +122,7 @@ final class XLSXSourceXML: NSObject, XMLParserDelegate {
                 if start + 5 < bytes.count, tail.starts(with: "<?xml".utf8), bytes[start + 5].isXMLSpace,
                    let encoding = Self.attribute("encoding", from: start + 5, to: cursor - 2, in: bytes),
                    String(decoding: bytes[encoding], as: UTF8.self).lowercased() != "utf-8" {
-                    throw XLSXCellEditor.EditError.unsupportedWorkbook
+                    throw unsupported
                 }
             } else {
                 let nameStart = start + (closing ? 2 : 1)
