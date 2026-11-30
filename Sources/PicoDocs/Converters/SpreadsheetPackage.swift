@@ -53,7 +53,14 @@ struct SpreadsheetPackage {
         }
         let strings = links.relationships.values.filter { $0.isType("sharedStrings") }
         guard strings.count <= 1 else { throw PicoDocsError.fileCorrupted }
-        sharedStringsPath = try strings.first?.path(relativeTo: directory, in: package)
+        if let stringsLink = strings.first {
+            sharedStringsPath = try stringsLink.path(relativeTo: directory, in: package)
+        } else {
+            // Older imports supported conventional workbooks whose producer
+            // omitted the relationship for the conventional shared-string part.
+            let conventional = workbookPath == "xl/workbook.xml" ? package.entry("xl/sharedStrings.xml") : nil
+            sharedStringsPath = conventional?.type == .file ? conventional?.path : nil
+        }
         try package.check()
     }
 
