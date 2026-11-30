@@ -376,8 +376,34 @@ struct ConverterTests {
         #expect(markdown.components(separatedBy: "|  |  |  |  |  |").count - 1 == 2)
     }
 
+    @Test("XLSX resolves padded shared-string indexes and preserves unresolved values")
+    func xlsxSharedStringIndexes() async throws {
+        let sheet = """
+        <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+        <row r="1">
+        <c r="A1" t="s"><v>0</v></c>
+        <c r="B1" t="s"><v> 0 </v></c>
+        <c r="C1" t="s"><v>unresolved</v><is><t>Inline</t></is></c>
+        <c r="D1" t="s"><v>1</v></c>
+        <c r="E1" t="s"><v>2</v></c>
+        <c r="F1" t="s"><v>2</v><is><t>Inline</t></is></c>
+        </row>
+        </sheetData></worksheet>
+        """
+        let shared = """
+        <sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <si><t>Plain</t></si><si><r><t>Rich</t></r></si>
+        </sst>
+        """
+        let data = Self.xlsx(sheetXML: sheet, sharedStringsXML: shared)
+        let result = try await PicoDocsEngine.convert(data: data, filename: "shared.xlsx")
+        let section = try #require(result.sections.first)
+        #expect(section.markdown.contains("| Plain | Plain | unresolved | 1 | 2 | Inline |"))
+        #expect(section.metadata["csv"] == #""Plain","Plain","unresolved","1","2","Inline""#)
+    }
+
     /// A minimal single-sheet XLSX package ("Sheet1") around `sheetXML`.
-    static func xlsx(sheetXML: String) -> Data {
+    static func xlsx(sheetXML: String, sharedStringsXML: String? = nil) -> Data {
         let rels = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\
@@ -395,12 +421,16 @@ struct ConverterTests {
         <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>\
         </Relationships>
         """
-        return PagesConverterTests.makeZip([
+        var entries = [
             (name: "_rels/.rels", data: Array(rels.utf8)),
             (name: "xl/workbook.xml", data: Array(workbook.utf8)),
             (name: "xl/_rels/workbook.xml.rels", data: Array(workbookRels.utf8)),
             (name: "xl/worksheets/sheet1.xml", data: Array(sheetXML.utf8)),
-        ])
+        ]
+        if let sharedStringsXML {
+            entries.append((name: "xl/sharedStrings.xml", data: Array(sharedStringsXML.utf8)))
+        }
+        return PagesConverterTests.makeZip(entries)
     }
 
     @Test("XLSX converts each sheet's cells to Markdown")

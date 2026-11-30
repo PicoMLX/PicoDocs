@@ -29,7 +29,8 @@ public struct SpreadsheetConverter: DocumentConverter {
         let properties = try WordConverter.coreProperties(archive)
         // A workbook may have no shared-strings part (e.g. numbers-only, or
         // inline strings); don't fail the whole conversion when it's absent.
-        let sharedStrings = try? file.parseSharedStrings()
+        let sharedStrings = (try? file.parseSharedStrings())?.items
+        let origin = ColumnReference("A")!
 
         var sections: [DocumentSection] = []
         var sheetNames: [String] = []
@@ -39,9 +40,24 @@ public struct SpreadsheetConverter: DocumentConverter {
             for (name, path) in try file.parseWorksheetPathsAndNames(workbook: workbook) {
                 try Task.checkCancellation()
                 let worksheet = try file.parseWorksheet(at: path)
-                let rows = worksheet.data?.rows ?? []
-
-                let table = try Self.markdownTable(rows: rows, sharedStrings: sharedStrings, sheetName: name, projectionBudget: &projectionBudget)
+                let rows = (worksheet.data?.rows ?? []).lazy.map { row in
+                    SheetRow(index: row.reference, cells: row.cells.lazy.map { cell in
+                        SheetCell(
+                            row: cell.reference.row,
+                            column: origin.distance(to: cell.reference.column),
+                            value: Self.sheetValue(cell, hasSharedStrings: sharedStrings != nil)
+                        )
+                    })
+                }
+                let table = try Self.markdownTable(
+                    rows: rows,
+                    sharedString: { index in
+                        guard let sharedStrings, sharedStrings.indices.contains(index) else { return nil }
+                        return sharedStrings[index].text
+                    },
+                    sheetName: name,
+                    projectionBudget: &projectionBudget
+                )
 
                 if let name { sheetNames.append(name) }
                 sections.append(DocumentSection(
@@ -59,10 +75,30 @@ public struct SpreadsheetConverter: DocumentConverter {
         return ConverterResult(title: title, author: properties.author, sections: sections)
     }
 
+    private static func sheetValue(_ cell: Cell, hasSharedStrings: Bool) -> SheetValue? {
+        let inline = cell.inlineString?.text
+        let raw = cell.value
+        if cell.type == .sharedString, let raw,
+           let index = Int(raw) ?? Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            return .sharedString(index, fallback: inline ?? raw)
+        }
+        // Preserve CoreXLSX's cached-value preference when a shared-strings
+        // table is present and no index can be resolved from this cell.
+        if hasSharedStrings, let raw {
+            return .literal(raw)
+        }
+        return inline.map(SheetValue.inlineString) ?? raw.map(SheetValue.literal)
+    }
+
     // MARK: - Markdown table
 
-    static func markdownTable(rows: [Row], sharedStrings: SharedStrings?, sheetName: String?, projectionBudget: inout SpreadsheetProjectionBudget, isCancelled: () -> Bool = { Task.isCancelled }) throws -> (markdown: String, csv: String) {
-        let origin = ColumnReference("A")!
+    static func markdownTable<Rows: Collection, Cells: Collection>(
+        rows: Rows,
+        sharedString: (Int) -> String?,
+        sheetName: String?,
+        projectionBudget: inout SpreadsheetProjectionBudget,
+        isCancelled: () -> Bool = { Task.isCancelled }
+    ) throws -> (markdown: String, csv: String) where Rows.Element == SheetRow<Cells> {
         var columnCount = 0, rowCount = 0
         try projectionBudget.reservePhysicalRows(rows.count)
         // Both passes below visit every admitted row and cell (up to a million)
@@ -71,13 +107,13 @@ public struct SpreadsheetConverter: DocumentConverter {
         var seenRows: Set<UInt> = []
         for row in rows {
             try checkpoint(&visits, isCancelled)
-            guard row.reference > 0, row.reference <= 1_048_576, seenRows.insert(row.reference).inserted else { throw PicoDocsError.fileCorrupted }
-            rowCount = max(rowCount, Int(clamping: row.reference))
+            guard row.index > 0, row.index <= 1_048_576, seenRows.insert(row.index).inserted else { throw PicoDocsError.fileCorrupted }
+            rowCount = max(rowCount, Int(clamping: row.index))
             var seenColumns: Set<Int> = []
             for cell in row.cells {
                 try checkpoint(&visits, isCancelled)
-                guard cell.reference.row == row.reference else { throw PicoDocsError.fileCorrupted }
-                let column = origin.distance(to: cell.reference.column)
+                guard cell.row == row.index else { throw PicoDocsError.fileCorrupted }
+                let column = cell.column
                 // Bound the set before insertion and reject physical duplicates,
                 // including empty cells that consume no decoded-value budget.
                 guard column >= 0, column < 16_384 else { throw PicoDocsError.parsingError }
@@ -101,14 +137,14 @@ public struct SpreadsheetConverter: DocumentConverter {
         var grid: [Int: [String]] = [:]
         for row in rows {
             try checkpoint(&visits, isCancelled)
-            let rowIndex = Int(clamping: row.reference)
+            let rowIndex = Int(clamping: row.index)
             guard rowIndex > 0 else { throw PicoDocsError.fileCorrupted }
             var values = grid[rowIndex] ?? Array(repeating: "", count: columnCount)
             for cell in row.cells {
                 try checkpoint(&visits, isCancelled)
-                let column = origin.distance(to: cell.reference.column)
+                let column = cell.column
                 guard column >= 0, column < columnCount else { throw PicoDocsError.fileCorrupted }
-                let value = cellText(cell, sharedStrings: sharedStrings)
+                let value = cellText(cell.value, sharedString: sharedString)
                 try projectionBudget.reserveValue(value)
                 values[column] = value
             }
@@ -138,15 +174,14 @@ public struct SpreadsheetConverter: DocumentConverter {
         return (out, csvRows.joined(separator: "\n"))
     }
 
-    private static func cellText(_ cell: Cell, sharedStrings: SharedStrings?) -> String {
+    private static func cellText(_ value: SheetValue?, sharedString: (Int) -> String?) -> String {
         let raw: String
-        if let sharedStrings, let stringValue = cell.stringValue(sharedStrings) {
-            raw = stringValue
-        } else if let inlineString = cell.inlineString?.text {
-            raw = inlineString
-        } else if let value = cell.value {
-            raw = value
-        } else {
+        switch value {
+        case let .sharedString(index, fallback):
+            raw = sharedString(index) ?? fallback
+        case let .inlineString(text), let .literal(text):
+            raw = text
+        case nil:
             raw = ""
         }
         return SpreadsheetMLText.decode(raw)
