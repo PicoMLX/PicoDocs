@@ -705,6 +705,30 @@ struct ReadabilityExtractionTests {
         #expect(readable.textContent == article)
     }
 
+    @Test("A narrower retry retains the initial article's editorial media", arguments: [
+        ("<figure><img src=\"photo.jpg\" alt=\"Archive photo\"></figure>", "photo.jpg", "![Archive photo](photo.jpg)"),
+        ("<video controls><source src=\"interview.mp4\"></video>", "interview.mp4", ""),
+        ("<video controls></video>", "<video", ""),
+    ])
+    func readabilityRetriesRetainEditorialMedia(_ media: String, _ htmlMarker: String, _ markdownImage: String) async throws {
+        let opening = "The city approved a new trail on Tuesday evening. Council members said the route will provide a safer path between the public library and the community gardens. Construction begins in the spring."
+        let section = "The planning report describes the paving, drainage, signs, signals, lights, junctions, and benches that will go along the route."
+        let paragraphs = String(repeating: "<p>\(section)</p>", count: 12)
+        let html = """
+        <article class="article">
+        <div><p>\(opening)</p><section class="sidebar commentary">\(paragraphs)</section></div>
+        \(media)</article>
+        """
+
+        let markdown = try await readerMarkdown(html)
+        #expect(markdown.contains(opening))
+        if !markdownImage.isEmpty { #expect(markdown.contains(markdownImage)) }
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        #expect(readable.content.contains(htmlMarker))
+        #expect(readable.textContent.contains(opening))
+    }
+
     @Test("Retries recover omitted article text alongside an explicit comment section", arguments: ["article", "div"])
     func readabilityRetriesRecoverArticleContent(_ tag: String) async throws {
         let opening = "The city approved a new trail on Tuesday evening. Council members said the route will provide a safer path between the public library and the community gardens. Construction begins in the spring."
@@ -715,7 +739,7 @@ struct ReadabilityExtractionTests {
         let html = """
         <\(tag) class="article"><p>\(opening)</p>
         <section class="sidebar commentary"><p>\(addition)</p></section>
-        <p>\(closing)</p></\(tag)>
+        <p>\(closing)</p><figure><img data-src="trail-plan.png" alt="Trail plan"></figure></\(tag)>
         <div id="comments"><p>\(String(repeating: comment, count: 12))</p></div>
         """
 
@@ -723,10 +747,12 @@ struct ReadabilityExtractionTests {
         #expect(markdown.contains(opening))
         #expect(markdown.contains(omitted.trimmingCharacters(in: .whitespaces)))
         #expect(!markdown.contains(comment.trimmingCharacters(in: .whitespaces)))
+        #expect(markdown.contains("![Trail plan](trail-plan.png)"))
         let readability = await Readability(htmlString: html)
         let readable = try await readability.parse()
         let expected = "\(opening) \(addition.trimmingCharacters(in: .whitespaces)) \(closing)"
         #expect(readable.textContent == expected)
+        #expect(readable.content.contains("trail-plan.png"))
     }
 
     @Test("Retries preserve article attribution and exclude a site footer")

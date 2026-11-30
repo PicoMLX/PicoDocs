@@ -59,13 +59,23 @@ enum ReadabilityScorer {
               let first = parseAttempt(document, heuristics: initialHeuristics) else { return nil }
         guard first.readable.length < retryBelowTextLength else { return first }
 
-        let retainedBlocks = selectedArticle(in: first.article).map(narrativeBlocks) ?? []
+        let selected = selectedArticle(in: first.article)
+        let retainedBlocks = selected.map(narrativeBlocks) ?? []
+        let retainedMedia: [MediaReference]
+        if let selected {
+            // A source we cannot identify or compare should not be lost to a retry.
+            guard let references = mediaReferences(in: selected) else { return first }
+            retainedMedia = references
+        } else {
+            retainedMedia = []
+        }
         var best = first
         for heuristics in retries {
             guard !Task.isCancelled, let document = try? SwiftSoup.parse(html, baseURI) else { break }
             guard let result = parseAttempt(document, heuristics: heuristics) else { continue }
             // Recovered blocks can appear between the original paragraphs.
-            guard retains(retainedBlocks, in: result.readable.textContent) else { continue }
+            guard retains(retainedBlocks, in: result.readable.textContent),
+                  retainsMedia(retainedMedia, in: result.article) else { continue }
             if result.readable.length >= retryBelowTextLength { return result }
             if result.readable.length > best.readable.length { best = result }
         }
@@ -148,6 +158,65 @@ enum ReadabilityScorer {
             start = match.upperBound
         }
         return true
+    }
+
+    private struct MediaReference: Equatable {
+        let kind: String
+        let source: String
+    }
+
+    /// Capture media in document order, with a cap on references and URL bytes.
+    private static func mediaReferences(in root: Element) -> [MediaReference]? {
+        var pending = [root]
+        var references: [MediaReference] = []
+        var remainingBytes = 64 * 1024
+        while let element = pending.popLast() {
+            let kind = element.tagName().lowercased()
+            let children = element.children().array()
+            pending.append(contentsOf: children.reversed())
+            let source: String
+            switch kind {
+            case "img":
+                source = HTMLToMarkdown.imageSource(element)
+            case "picture":
+                guard children.contains(where: { $0.tagName().lowercased() == "img" }) else { return nil }
+                continue
+            case "video", "audio":
+                source = attr(element, "src").trimmingCharacters(in: .whitespacesAndNewlines)
+                if source.isEmpty {
+                    guard children.contains(where: { $0.tagName().lowercased() == "source" }) else { return nil }
+                    continue
+                }
+            case "source":
+                switch element.parent()?.tagName().lowercased() {
+                case "picture":
+                    source = HTMLToMarkdown.imageSource(element)
+                case "video", "audio":
+                    source = attr(element, "src").trimmingCharacters(in: .whitespacesAndNewlines)
+                default:
+                    continue
+                }
+            default:
+                continue
+            }
+            guard !source.isEmpty, references.count < 128, source.utf8.count <= remainingBytes else { return nil }
+            let resolved = HTMLToMarkdown.resolvedMediaSource(source, in: element)
+            guard resolved.utf8.count <= remainingBytes else { return nil }
+            remainingBytes -= resolved.utf8.count
+            references.append(MediaReference(kind: kind, source: resolved))
+        }
+        return references
+    }
+
+    private static func retainsMedia(_ initial: [MediaReference], in candidate: Element) -> Bool {
+        guard !initial.isEmpty else { return true }
+        guard let references = mediaReferences(in: candidate) else { return false }
+        var next = 0
+        for reference in references where reference == initial[next] {
+            next += 1
+            if next == initial.count { return true }
+        }
+        return false
     }
 
     private static func parseAttempt(_ document: Document, heuristics: Heuristics) -> Result? {

@@ -192,8 +192,7 @@ enum HTMLToMarkdown {
             let source = imageSource(element)
             guard !source.isEmpty else { return }
             let alt = escapeLiteral((try? element.attr("alt")) ?? "", blockSyntax: false)
-            let absolute = StringUtil.resolve(element.getBaseUri(), relUrl: source)
-            let src = canonicalDestination(absolute.isEmpty ? source : absolute)
+            let src = canonicalDestination(resolvedMediaSource(source, in: element))
             out.append("![\(alt)](\(src))")
 
         case "math", "mjx-container":
@@ -448,6 +447,11 @@ enum HTMLToMarkdown {
             return absolute
         }
         return (try? element.attr(attribute)) ?? ""
+    }
+
+    static func resolvedMediaSource(_ source: String, in element: Element) -> String {
+        let absolute = StringUtil.resolve(element.getBaseUri(), relUrl: source)
+        return absolute.isEmpty ? source : absolute
     }
 
     /// Selects the image candidate for both the article scorer and the renderer.
