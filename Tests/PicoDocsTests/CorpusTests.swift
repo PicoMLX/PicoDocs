@@ -20,6 +20,8 @@ struct CorpusTests {
 
         let result = try await PicoDocsEngine.convert(data: data, filename: filename)
         #expect(result.sections.map(\.kind) == [.table])
+        let exported = try DocumentRenderer.render(result, to: .csv)
+        #expect(CSVConverter.parseCSV(exported) == rows)
     }
 
     @Test("PPTX tables authored by python-pptx retain grid alignment across merged cells")
@@ -77,6 +79,31 @@ struct CorpusTests {
         #expect(markdown.components(separatedBy: "a ≠ 0").count - 1 == 1)
         let display = "\n\nx = − b ± b 2 − 4 a c 2 a .\n\n"
         #expect(markdown.components(separatedBy: display).count - 1 == 1)
+    }
+
+    @Test("Keynote and Numbers extract content from a ZIP containing one package folder")
+    func wrappedIWorkPackages() async throws {
+        let keynote = try await Self.markdown("tika/testKeynote2018.key")
+        #expect(keynote.contains("Libreoffice 6.2"))
+        #expect(keynote.contains("Test running..."))
+
+        let numbers = try await Self.markdown("numbers-parser/issue-32.numbers")
+        #expect(numbers.contains("| First name | Last Name | Email | Registration Number | Vote Weight |"))
+        #expect(numbers.contains("Testakis"))
+    }
+
+    @Test("Loose Pages components can be wrapped only in one package folder")
+    func wrappedPagesPackage() async throws {
+        let stream = PagesConverterTests.makeIWAStream(runs: ["Wrapped body"])
+        let entries = [("Document.pages/Index/Document.iwa", PagesConverterTests.snappyFrame(stream))]
+        let wrapped = PagesConverterTests.makeZip(entries)
+        let result = try await PicoDocsEngine.convert(data: wrapped, filename: "Document.pages")
+        #expect(result.markdown().contains("Wrapped body"))
+
+        let mixed = PagesConverterTests.makeZip(entries + [("Other/metadata.txt", [])])
+        await #expect(throws: PicoDocsError.documentTypeNotSupported) {
+            _ = try await PicoDocsEngine.convert(data: mixed, filename: "Document.pages")
+        }
     }
 
     private static func markdown(_ path: String) async throws -> String {

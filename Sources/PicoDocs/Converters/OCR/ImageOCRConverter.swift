@@ -16,7 +16,12 @@ import UniformTypeIdentifiers
 
 public struct ImageOCRConverter: DocumentConverter {
 
-    public init() {}
+    private let ocr: any OCRService
+
+    public init() { self.init(ocr: VisionOCRService()) }
+
+    /// Use another OCR service for raster images.
+    public init(ocr: any OCRService) { self.ocr = ocr }
 
     public func accepts(_ info: StreamInfo) -> Bool {
         info.detectedFormat == .image
@@ -50,29 +55,28 @@ public struct ImageOCRConverter: DocumentConverter {
             frameCount = 1
         }
 
-        // Each frame's decode + OCR runs off the cooperative pool (see
-        // `runOffCooperativePool`); looping here in the async context — rather than
-        // inside one offload — lets cancellation be checked between frames (the
-        // offloaded work runs on a GCD thread, where `Task.checkCancellation()`
-        // can't see cancellation). A per-frame failure is recorded and skipped so
-        // one bad page of a multi-page TIFF doesn't lose the rest; a real error is
-        // surfaced only when nothing at all was recognized (which also covers a
-        // single image that simply failed). One element per frame (may be "").
+        // Decode each frame off the cooperative pool before calling the service.
+        // Check cancellation between frames. Skip a failed frame so other TIFF
+        // pages survive. Surface the first error when all frames are empty.
         var frameTexts: [String] = []
         var firstError: Error?
         for index in 0..<frameCount {
             try Task.checkCancellation()
             do {
-                let text = try await VisionOCRService.runOffCooperativePool { () throws -> String in
+                let image = try await VisionOCRService.runOffCooperativePool { () throws -> CGImage? in
                     guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
                         throw PicoDocsError.fileCorrupted
                     }
-                    guard let image = Self.boundedImage(from: source, at: index) else { return "" }
-                    return try VisionOCRService().recognizeText(in: image)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    return Self.boundedImage(from: source, at: index)
                 }
                 try Task.checkCancellation()
-                frameTexts.append(text)
+                guard let image else {
+                    frameTexts.append("")
+                    continue
+                }
+                let text = try await ocr.recognizeText(in: image, languages: nil)
+                try Task.checkCancellation()
+                frameTexts.append(text.trimmingCharacters(in: .whitespacesAndNewlines))
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -88,17 +92,19 @@ public struct ImageOCRConverter: DocumentConverter {
             throw PicoDocsError.emptyDocument
         }
 
-        return ConverterResult(title: info.filename, sections: Self.sections(from: frameTexts, filename: info.filename))
+        let method = ocr is VisionOCRService ? "vision-ocr" : "ocr"
+        let sections = Self.sections(from: frameTexts, filename: info.filename, extractionMethod: method)
+        return ConverterResult(title: info.filename, sections: sections)
     }
 
-    static func sections(from frameTexts: [String], filename: String?) -> [DocumentSection] {
+    static func sections(from frameTexts: [String], filename: String?, extractionMethod: String = "vision-ocr") -> [DocumentSection] {
         let sections: [DocumentSection]
         if frameTexts.count == 1 {
             sections = [DocumentSection(
                 title: filename,
                 kind: .body,
                 markdown: frameTexts[0],
-                metadata: ["extractionMethod": "vision-ocr"]
+                metadata: ["extractionMethod": extractionMethod]
             )]
         } else {
             // One section per non-empty frame, carrying its 1-based page index so
@@ -108,7 +114,7 @@ public struct ImageOCRConverter: DocumentConverter {
                     kind: .body,
                     markdown: text,
                     pageRange: (index + 1)...(index + 1),
-                    metadata: ["extractionMethod": "vision-ocr"]
+                    metadata: ["extractionMethod": extractionMethod]
                 )
             }
         }
