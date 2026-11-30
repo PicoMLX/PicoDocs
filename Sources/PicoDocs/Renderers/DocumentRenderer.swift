@@ -346,7 +346,7 @@ public enum DocumentRenderer {
             case .heading(let level, let text):
                 return "<h\(level)>\(try inlineHTML(text, footnoteNumbers: numbers, budget: budget))</h\(level)>"
             case .paragraph(let text):
-                let html = try inlineHTML(text, footnoteNumbers: numbers, budget: budget).replacingOccurrences(of: "\n", with: "<br>\n")
+                let html = try inlineHTML(text, footnoteNumbers: numbers, breakParagraphLines: true, budget: budget)
                 return "<p>\(html)</p>"
             case .code(let code):
                 let escaped = try boundedEscapeHTML(restoredCodeText(code), maximumBytes: budget.remaining)
@@ -403,7 +403,9 @@ public enum DocumentRenderer {
     /// in place) and the footnote definitions (`[^id]: text`, with indented
     /// continuation lines folded in), in definition order.
     private static func extractFootnotes(_ markdown: String) -> (body: String, notes: [(id: String, text: String)]) {
-        let lines = MarkdownBlockParser.normalizedLineEndings(markdown).components(separatedBy: "\n")
+        let normalized = MarkdownBlockParser.normalizedLineEndings(markdown)
+        let lines = normalized.components(separatedBy: "\n")
+        var displayMath = MarkdownBlockParser.DisplayMathBlocks(normalized)
         var bodyLines: [String] = []
         var notes: [(id: String, text: String)] = []
         var i = 0
@@ -432,6 +434,11 @@ public enum DocumentRenderer {
                 fenceList = inFence ? lists.last : nil
                 bodyLines.append(lines[i])
                 i += 1
+                continue
+            }
+            if !inFence, let end = displayMath.end(startingAt: i, lines: lines) {
+                bodyLines.append(contentsOf: lines[i..<end])
+                i = end
                 continue
             }
             // Allow up to 3 leading spaces before a definition (Markdown block
@@ -865,7 +872,8 @@ public enum DocumentRenderer {
     /// the remaining text is HTML-escaped and emphasized, then they're restored.
     private final class HTMLBudget { var remaining = 64 * 1024 * 1024 }
 
-    private static func inlineHTML(_ text: String, footnoteNumbers: [String: Int] = [:], budget: HTMLBudget) throws -> String {
+    private static func inlineHTML(_ text: String, footnoteNumbers: [String: Int] = [:],
+                                   breakParagraphLines: Bool = false, budget: HTMLBudget) throws -> String {
         _ = try inlineSentinelByteCount(text, maximumBytes: budget.remaining)
         let (afterCode, spans) = extractCodeSpans(text)
         let protected = try boundedProtectEscapes(afterCode, maximumBytes: budget.remaining)
@@ -911,6 +919,7 @@ public enum DocumentRenderer {
         result = try boundedInlineTokenReplacements(result, open: linkOpen, close: linkClose, replacements: linkTags, maximumBytes: budget.remaining)
         result = try boundedHTMLWhitespaceReferences(result, maximumBytes: budget.remaining)
         result = restoreEscapes(result, html: true)
+        if breakParagraphLines { result = result.replacingOccurrences(of: "\n", with: "<br>\n") }
         var literalHTML: [String] = [], literalBytes = 0
         for span in spans {
             let wrapperBytes = span.isCode ? 13 : 0

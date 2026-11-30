@@ -33,7 +33,9 @@ enum MarkdownBlock: Equatable {
 /// renderer's CSV path and the exporters reuse them.
 enum MarkdownBlockParser {
     static func parse(_ markdown: String, structureLists: Bool = true, depth: Int = 0) -> [MarkdownBlock] {
-        let rawLines = normalizedLineEndings(markdown).components(separatedBy: "\n")
+        let normalized = normalizedLineEndings(markdown)
+        let rawLines = normalized.components(separatedBy: "\n")
+        var displayMath = DisplayMathBlocks(normalized)
         let lines = rawLines.map { line in
             let whitespace = line.prefix { $0 == " " || $0 == "\t" }
             return String(repeating: " ", count: indentWidth(line)) + line.dropFirst(whitespace.count)
@@ -57,6 +59,12 @@ enum MarkdownBlockParser {
                 }
                 if i < lines.count { i += 1 }   // closing fence
                 blocks.append(.code(code.joined(separator: "\n")))
+                continue
+            }
+
+            if let end = displayMath.end(startingAt: i, lines: rawLines) {
+                blocks.append(.paragraph(rawLines[i..<end].joined(separator: "\n").trimmingCharacters(in: .whitespaces)))
+                i = end
                 continue
             }
 
@@ -147,7 +155,8 @@ enum MarkdownBlockParser {
                 let candidate = lines[i].trimmingCharacters(in: .whitespaces)
                 if isBlank(lines[i]) || candidate == MarkdownLiteral.listRestartBoundary || fence(candidate) != nil || candidate.hasPrefix("|")
                     || candidate.hasPrefix(">") || candidate == "---" || candidate == "***" || candidate == "___"
-                    || headingMatch(candidate) != nil || listMarker(candidate) != nil || confirmedBareMarker(lines, index: i) != nil {
+                    || headingMatch(candidate) != nil || listMarker(candidate) != nil || confirmedBareMarker(lines, index: i) != nil
+                    || displayMath.end(startingAt: i, lines: rawLines) != nil {
                     break
                 }
                 // Preserve canonical escapes until inline parsing has protected them.
@@ -160,6 +169,47 @@ enum MarkdownBlockParser {
             }
         }
         return blocks
+    }
+
+    /// Locates standalone multiline math before its TeX lines can be mistaken
+    /// for separate Markdown blocks. Code fences retain parsing precedence.
+    struct DisplayMathBlocks {
+        private let markdown: String
+        private var currentLine = 0
+        private var currentLineStart: String.Index
+
+        init(_ markdown: String) {
+            self.markdown = markdown
+            currentLineStart = markdown.startIndex
+        }
+
+        /// Call with nondecreasing line numbers. Advance through the source
+        /// lazily so documents without display math need no additional index.
+        mutating func end(startingAt line: Int, lines: [String]) -> Int? {
+            guard line + 1 < lines.count,
+                  lines[line].drop(while: { $0 == " " || $0 == "\t" }).hasPrefix("$$") else { return nil }
+            let scalars = markdown.unicodeScalars
+            while currentLine < line {
+                guard let newline = scalars[currentLineStart...].firstIndex(of: "\n") else { return nil }
+                currentLineStart = scalars.index(after: newline)
+                currentLine += 1
+            }
+            var start = currentLineStart
+            while scalars[start] == " " || scalars[start] == "\t" { start = scalars.index(after: start) }
+            let contentStart = scalars.index(start, offsetBy: 2)
+            guard contentStart < scalars.endIndex, scalars[contentStart] != "$",
+                  var tail = MarkdownTableCell.mathSpanEnd(contentStart: contentStart, width: 2, in: scalars) else { return nil }
+            while tail < scalars.endIndex, scalars[tail] == " " || scalars[tail] == "\t" {
+                tail = scalars.index(after: tail)
+            }
+            guard tail == scalars.endIndex || scalars[tail] == "\n" else { return nil }
+            var endLine = line
+            for scalar in scalars[contentStart..<tail] where scalar == "\n" {
+                endLine += 1
+                if MarkdownBlockParser.fence(lines[endLine].trimmingCharacters(in: .whitespaces)) != nil { return nil }
+            }
+            return endLine > line ? endLine + 1 : nil
+        }
     }
 
     /// Remove only the container's indentation columns. Tabs after that column

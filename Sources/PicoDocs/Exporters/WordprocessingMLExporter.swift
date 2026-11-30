@@ -482,7 +482,11 @@ public struct WordprocessingMLExporter: DocumentExporter {
                 case .lineBreak(let hard):
                     out += hard ? markup("<w:r><w:br/></w:r>") : textRun(" ", bold: bold, italic: italic, monospace: false)
                 case .code(let s):
-                    out += textRun(s, bold: bold, italic: italic, monospace: true)
+                    for (index, line) in s.components(separatedBy: "\n").enumerated() {
+                        guard checkCancellation() else { return out }
+                        if index > 0 { out += markup("<w:r><w:br/></w:r>") }
+                        out += textRun(line, bold: bold, italic: italic, monospace: true)
+                    }
                 case .strong(let children):
                     out += renderRuns(children, bold: true, italic: italic)
                 case .emphasis(let children):
