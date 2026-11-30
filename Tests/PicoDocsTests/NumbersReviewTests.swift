@@ -34,7 +34,7 @@ import ZIPFoundation
     }
 
     @Test func sheetNameIsLiteralInRenderedHeading() async throws {
-        let name = "*Draft* `code` [a](https://example.com) <tag>"
+        let name = "*Draft* `code` [a](https://example.com) <tag> $x_{i}$"
         let result = try await NumbersConverter().convert(Self.workbook(name: name), info: StreamInfo(detectedFormat: .numbers))
         #expect(result.sections.first?.sheetName == name)
         #expect(result.sections.first?.title == name)

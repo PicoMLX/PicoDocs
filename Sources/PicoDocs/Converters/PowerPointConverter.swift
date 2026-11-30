@@ -1297,20 +1297,22 @@ public struct PowerPointConverter: DocumentConverter {
         return output
     }
 
+    private static let markdownPunctuation = #"\`*_{}[]<>&$"#.unicodeScalars
+
     static func escapeMarkdown(_ text: String, budget: RenderBudget? = nil) -> String {
         if let budget {
             var bytes = text.utf8.count
             guard budget.fits(bytes) else { return "" }
             for (index, scalar) in text.unicodeScalars.enumerated() {
                 if index.isMultiple(of: 1024), Task.isCancelled { budget.archive.fail(CancellationError()); return "" }
-                guard #"\`*_{}[]<>&"#.unicodeScalars.contains(scalar) else { continue }
+                guard markdownPunctuation.contains(scalar) else { continue }
                 guard budget.admit(1, retained: &bytes) else { return "" }
             }
         }
         var out = ""
         for (index, scalar) in text.unicodeScalars.enumerated() {
             if index.isMultiple(of: 1024), Task.isCancelled { budget?.archive.fail(CancellationError()); return "" }
-            if #"\`*_{}[]<>&"#.unicodeScalars.contains(scalar) { out.append("\\") }
+            if markdownPunctuation.contains(scalar) { out.append("\\") }
             out.unicodeScalars.append(scalar)
         }
         return out
@@ -1726,7 +1728,7 @@ public struct PowerPointConverter: DocumentConverter {
             let emitted = PowerPointConverter.linkDestination(reference)
             let mime = PowerPointConverter.contentType(path, archive: archive) ?? PowerPointConverter.mimeType(forExtension: PowerPointConverter.partExtension(filename))
             guard archive.failure == nil else { return nil }
-            let labelBytes = filename.utf8.count + filename.unicodeScalars.filter { #"\`*_{}[]<>&"#.unicodeScalars.contains($0) }.count
+            let labelBytes = filename.utf8.count + filename.unicodeScalars.filter { PowerPointConverter.markdownPunctuation.contains($0) }.count
             let carrierBytes = filename.utf8.count + path.utf8.count + labelBytes + 2 * emitted.utf8.count
                 + mime.utf8.count + "mimeType".utf8.count + "markdownReference".utf8.count + 5
             guard reserveCarrierBytes?(carrierBytes) != false else { archive.fail(PicoDocsError.fileCorrupted); return nil }

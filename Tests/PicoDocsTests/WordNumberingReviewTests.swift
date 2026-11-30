@@ -138,11 +138,12 @@ struct WordNumberingReviewTests {
     }
 
     @Test func spreadsheetLiteralMarkupSurvivesCSVRendering() async throws {
-        for value in ["*value*", "[label](https://example.com)", "`code`", #"\*literal*"#] {
+        for value in ["*value*", "[label](https://example.com)", "`code`", #"\*literal*"#, "$x_{i}$"] {
             let sheet = "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>" + value + "</t></is></c></row></sheetData></worksheet>"
             let result = try await PicoDocsEngine.convert(data: ConverterTests.xlsx(sheetXML: sheet), filename: "literal.xlsx")
             #expect(try DocumentRenderer.render(result, to: .csv).contains(value))
             #expect(try DocumentRenderer.render(result, to: .plaintext).contains(value))
+            #expect(try DocumentRenderer.render(result, to: .html).contains(value))
         }
     }
 
@@ -458,8 +459,8 @@ struct WordNumberingReviewTests {
             let styles = "<w:styles \(ns)><w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val=\"\(language)\"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>"
             return try await PicoDocsEngine.convert(data: PagesConverterTests.makeZip([(name: "word/document.xml", data: Array(document.utf8)), (name: "word/numbering.xml", data: Array(numbering.utf8)), (name: "word/styles.xml", data: Array(styles.utf8))]), filename: "labels.docx")
         }
-        let literal = try await convert(format: "decimal", label: "`%2` _x_ *y* [z]")
-        for format in [ExportFileType.html, .plaintext] { #expect(try DocumentRenderer.render(literal, to: format).contains("`1` _x_ *y* [z] Item")) }
+        let literal = try await convert(format: "decimal", label: "`%2` _x_ *y* [z] $x_{i}$")
+        for format in [ExportFileType.html, .plaintext] { #expect(try DocumentRenderer.render(literal, to: format).contains("`1` _x_ *y* [z] $x_{i}$ Item")) }
         let legal = try await convert(format: "decimal", label: "%1.%2.", extra: "<w:isLgl/>")
         #expect(legal.markdown().contains("1.1. Item"))
         let disabled = try await convert(format: "decimal", label: "%1.%2.", extra: "<w:isLgl/>", override: #"<w:lvlOverride w:ilvl="1"><w:lvl w:ilvl="1"><w:isLgl w:val="0"/></w:lvl></w:lvlOverride>"#)

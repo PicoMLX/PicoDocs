@@ -167,7 +167,7 @@ public struct SpreadsheetConverter: DocumentConverter {
     private static func markdownCell(_ raw: String) -> String {
         // Markdown table cells are single-line; escape pipes and flatten newlines
         // (including Windows CRLF and bare CR, common in Excel-on-Windows files).
-        let canonical = MarkdownLiteral.escapePunctuation(raw, characters: #"\`*_{}[]<>|"#)
+        let canonical = MarkdownLiteral.escapePunctuation(raw, characters: #"\`*_{}[]<>|$"#)
         return canonical
             .replacingOccurrences(of: "\r\n", with: " ")
             .replacingOccurrences(of: "\r", with: " ")

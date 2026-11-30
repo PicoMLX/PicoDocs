@@ -90,10 +90,21 @@ enum AttributedStringDocumentBuilder {
             } else { output.append(NSAttributedString(string: code + "\n", attributes: attrs)) }
 
         case .blockquote(let lines):
-            for line in lines {
+            let marker = NSAttributedString(string: "> ", attributes: [.font: bodyFont()])
+            for segment in DocumentRenderer.quoteDisplaySegments(lines) {
                 try Task.checkCancellation()
-                if preserveBlockMarkers { output.append(NSAttributedString(string: "> ", attributes: [.font: bodyFont()])) }
-                output.append(try inline(line, italic: !preserveBlockMarkers, escapeLiterals: preserveBlockMarkers))
+                if preserveBlockMarkers, segment.contains("\n") {
+                    // The canonical RTF reader needs a quote marker on each
+                    // line. Keep recognized display TeX literal behind it.
+                    for line in segment.components(separatedBy: "\n") {
+                        try Task.checkCancellation()
+                        output.append(marker)
+                        output.append(NSAttributedString(string: line + "\n", attributes: [.font: bodyFont()]))
+                    }
+                    continue
+                }
+                if preserveBlockMarkers { output.append(marker) }
+                output.append(try inline(segment, italic: !preserveBlockMarkers, escapeLiterals: preserveBlockMarkers))
                 output.append(NSAttributedString(string: "\n"))
             }
 
@@ -146,7 +157,7 @@ enum AttributedStringDocumentBuilder {
     /// separators for hard breaks. Literal code and escaped punctuation stay literal.
     private static func tableMarkup(_ nodes: [MarkdownInline]) throws -> String {
         func escaped(_ text: String) throws -> String {
-            try escapedText(text, punctuation: #"\`*_[]<>"#)
+            try escapedText(text, punctuation: #"\`*_[]<>$"#)
         }
         func destination(_ text: String) -> String {
             "<" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "<", with: "%3C").replacingOccurrences(of: ">", with: "%3E") + ">"
@@ -182,7 +193,7 @@ enum AttributedStringDocumentBuilder {
         func escaped(_ text: String) throws -> String {
             // The reader already escapes hyperlink labels before adding Markdown.
             guard escapeLiterals, link == nil else { return text }
-            return try escapedText(text, punctuation: #"\`*_{}[]<>()#+-.!|~"#)
+            return try escapedText(text, punctuation: #"\`*_{}[]<>()#+-.!|~$"#)
         }
         for node in nodes {
             try Task.checkCancellation()

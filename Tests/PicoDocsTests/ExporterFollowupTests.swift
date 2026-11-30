@@ -1243,7 +1243,7 @@ struct ExporterFollowupTests {
 
     #if canImport(AppKit)
     @Test func RTFRoundTripsLiteralInlineAndBlockPunctuation() async throws {
-        for source in [#"\*literal\*"#, ##"\# literal"##, #"1\. literal"#, #"\- literal"#, #"\| literal"#, #"\[literal\] and slash\\tail"#, #"**bold \*literal\***"#, #"[\*literal\*](https://example.com)"#, #"`*literal*`"#] {
+        for source in [#"\*literal\*"#, ##"\# literal"##, #"1\. literal"#, #"\- literal"#, #"\| literal"#, #"\[literal\] and slash\\tail"#, #"**bold \*literal\***"#, #"[\*literal\*](https://example.com)"#, #"`*literal*`"#, #"\$x\_\{i\}\$"#] {
             let original = ConverterResult(sections: [.init(markdown: source)])
             let bytes = try PicoDocsEngine.write(original, to: .rtf)
             let restored = try await PicoDocsEngine.convert(data: bytes, filename: "literal.rtf")
@@ -1282,7 +1282,7 @@ struct ExporterFollowupTests {
     }
 
     @Test func RTFTablesRetainRowsCellsEscapesAndInlineFormatting() async throws {
-        let source = #"| Header | Other |"# + "\n| --- | --- |\n" + #"| **Bold** | `a\|b` |"# + "\n" + #"| slash\\value | first<br>second |"#
+        let source = #"| Header | Other |"# + "\n| --- | --- |\n" + #"| **Bold** | `a\|b` |"# + "\n" + #"| slash\\value | first<br>second |"# + "\n" + #"| \$x\_\{i\}\$ | literal |"#
         let original = ConverterResult(sections: [.init(markdown: source)])
         let data = try PicoDocsEngine.write(original, to: .rtf)
         let result = try await PicoDocsEngine.convert(data: data, filename: "table.rtf")
@@ -2135,7 +2135,7 @@ struct ExporterFollowupTests {
     }
 
     @Test func spreadsheetTokensAndLiteralCrossFormatCells() async throws {
-        let literal = "*value* [label](url) _x000A_ _x005F_"
+        let literal = "*value* [label](url) _x000A_ _x005F_ $x_{i}$"
         let source = ConverterResult(sections: [.init(kind: .sheet, markdown: "", metadata: ["csv": literal])])
         let xlsx = try PicoDocsEngine.write(source, to: .xlsx)
         let worksheet = try xml(xlsx, "xl/worksheets/sheet1.xml")
@@ -2209,10 +2209,11 @@ struct ExporterFollowupTests {
     }
 
     @Test func literalWordRunsSurviveOfficeTranscoding() async throws {
-        let literals = [#"[label](https://example.com) *stars* `code` ![image](x) \*"#, "# Heading", "1. List", "- Bullet", "---"]
+        let literals = [#"[label](https://example.com) *stars* `code` ![image](x) \*"#, "# Heading", "1. List", "- Bullet", "---", #"$x_{i}$ and $y\_{i}$"#]
         let paragraphs = literals.map { "<w:p><w:r><w:t>" + $0 + "</w:t></w:r></w:p>" }.joined()
         let document = #"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"# + paragraphs + "</w:body></w:document>"
         let result = try await PicoDocsEngine.convert(data: PagesConverterTests.makeZip([(name: "word/document.xml", data: Array(document.utf8))]), filename: "literal.docx")
+        #expect(try DocumentRenderer.render(result, to: .html).contains(literals[literals.count - 1]))
         let exported = try PicoDocsEngine.write(result, to: .docx)
         let output = try xml(exported, "word/document.xml")
         #expect(!output.contains("<w:hyperlink")); #expect(!output.contains("<w:numPr>")); #expect(!output.contains("<w:drawing>"))

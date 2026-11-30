@@ -34,8 +34,9 @@ These fixtures and reference outputs come from the upstream commits below. `Corp
 | `numbers-parser/issue-32.numbers` | `tests/data/issue-32.numbers` | Nested index and table data in a zipped Numbers package directory |
 | `readability/dev418.html` | `test/test-pages/dev418/source.html` | Article and section headings |
 | `readability/lazy-image-3.html` | `test/test-pages/lazy-image-3/source.html` | Lazy images with `data-src` and no `src` |
+| `readability/mathjax.html` | `test/test-pages/mathjax/source.html` | MathJax with assistive MathML and adjacent prose |
 
-The three csv-spectrum `*_crlf.csv` fixtures have CRLF line endings, including inside quoted cells. Their upstream Git blobs use LF. All other fixture and reference files match their upstream blobs byte for byte.
+The three csv-spectrum `*_crlf.csv` fixtures have CRLF line endings, including inside quoted cells. Their upstream Git blobs use LF. The MathJax fixture is trimmed to the first three equations and surrounding text, omitting the script, stylesheet, and other equations. The remaining fixture and reference files match their upstream blobs byte for byte.
 
 ## Sources and licenses
 

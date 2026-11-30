@@ -324,7 +324,7 @@ struct PagesConverterTests {
             #expect(try DocumentRenderer.render(result, to: .plaintext).contains(value))
             #expect(try DocumentRenderer.render(result, to: .html).contains("<code>\(value)</code>"))
         }
-        let literal = "*literal* `code` [label](target)"
+        let literal = "*literal* `code` [label](target) $x_{i}$"
         let converted = try HTMLToMarkdown.convert(html: "<table><tr><td>\(literal)</td><td><strong>Bold</strong></td></tr></table>")
         #expect(try DocumentRenderer.render(ConverterResult(sections: [.init(markdown: converted.markdown)]), to: .csv) == literal + ",Bold")
         let document = "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>\(literal)</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"

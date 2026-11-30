@@ -63,6 +63,15 @@ struct PowerPointConverterTests {
 
     // MARK: - Synthetic decks
 
+    @Test func nativeTextKeepsDollarDelimitedPunctuationLiteral() async throws {
+        let literal = #"$x_{i}$ and $y\_{i}$"#
+        let shape = Self.shape(placeholder: nil, paragraphs: ["<a:p><a:r><a:t>\(literal)</a:t></a:r></a:p>"])
+        let deck = Self.deck(slides: [.init(file: "slide1.xml", shapes: shape)])
+        let result = try await PicoDocsEngine.convert(data: deck, filename: "literal.pptx")
+        #expect(try DocumentRenderer.render(result, to: .plaintext) == literal)
+        #expect(try DocumentRenderer.render(result, to: .html).contains("<p>" + literal + "</p>"))
+    }
+
     @Test("Slides follow the presentation's order, not their file names")
     func slideOrder() async throws {
         let deck = Self.deck(slides: [
