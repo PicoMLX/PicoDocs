@@ -239,7 +239,7 @@ public enum DocumentRenderer {
 
     /// Keep ordinary quoted lines separate while feeding each full display
     /// equation to the inline renderer, including its original line endings.
-    private static func quoteDisplaySegments(_ lines: [String]) -> [String] {
+    static func quoteDisplaySegments(_ lines: [String]) -> [String] {
         guard lines.dropLast().contains(where: { $0.drop(while: { $0 == " " || $0 == "\t" }).hasPrefix("$$") }) else {
             return lines
         }

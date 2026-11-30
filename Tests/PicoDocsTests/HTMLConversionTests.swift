@@ -365,6 +365,34 @@ struct HTMLConversionTests {
         #expect(rendered.contains("<blockquote>Before <strong>the equation</strong><br>"))
         #expect(rendered.contains(display))
         #expect(rendered.contains("After <em>the equation</em></blockquote>"))
+
+        let equationLines = display.components(separatedBy: "\n")
+        for (format, path, tag, separator) in [
+            (ExportableFileType.docx, "word/document.xml", "w:t", "<w:br/>"),
+            (.pptx, "ppt/slides/slide1.xml", "a:t", "</a:p>"),
+        ] {
+            let data = try PicoDocsEngine.write(result, to: format)
+            let archive = try Archive(data: data, accessMode: .read)
+            let bytes = try ZIPEntryReader.read(archive, path: path)
+            let xml = String(decoding: try #require(bytes), as: UTF8.self)
+            let document = try SwiftSoup.parse(xml, "", SwiftSoup.Parser.xmlParser())
+            let text = try document.getElementsByTag(tag).array().map { try $0.text(trimAndNormaliseWhitespace: false) }
+            let first = try #require(text.firstIndex(of: equationLines[0]))
+            #expect(text.indices.contains(first + 1) && text[first + 1] == equationLines[1])
+            let firstLine = try #require(xml.range(of: equationLines[0]))
+            let continuation = try #require(xml.range(of: equationLines[1], range: firstLine.upperBound..<xml.endIndex))
+            #expect(xml[firstLine.upperBound..<continuation.lowerBound].contains(separator))
+            if format == .docx { #expect(xml.contains(#"<w:pStyle w:val="Quote"/>"#)) }
+        }
+
+        #if canImport(AppKit) || canImport(UIKit)
+        let attributed = try AttributedStringDocumentBuilder.attributedString(from: result)
+        #expect(attributed.string.contains(display))
+        let rtf = try PicoDocsEngine.write(result, to: .rtf)
+        let roundTrip = try await PicoDocsEngine.convert(data: rtf, filename: "quote.rtf")
+        #expect(roundTrip.markdown().contains("> " + display.replacingOccurrences(of: "\n", with: "\n> ")))
+        #expect(try DocumentRenderer.render(roundTrip, to: .plaintext).contains(display))
+        #endif
     }
 
     @Test("TeX quotes and verbatim punctuation remain opaque", arguments: [true, false])
