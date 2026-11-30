@@ -5,6 +5,10 @@ These fixtures and reference outputs come from the upstream commits below. `Corp
 | Fixture | Upstream path | Coverage |
 | --- | --- | --- |
 | `csv-spectrum/*.csv` and `*.json` | `csvs/` and `json/` | Quoting, empty fields, CRLF, embedded newlines, and UTF-8 |
+| `tesseract/phototest.tif` and `phototest.txt` | `testing/phototest.*` | English OCR and reference text |
+| `tesseract/eurotext.tif` and `eurotext.txt` | `testing/eurotext.*` | European languages and diacritics |
+| `tesseract/phototest-rotated-*.png` | `testing/phototest-rotated-*.png` | Rotation and text order, tracked in #118 |
+| `tesseract/arabic.tif` and `hebrew.png` | `testing/arabic.tif` and `testing/hebrew.png` | Arabic and Hebrew text recognition, tracked in #119 |
 | `python-pptx/tbl-cell.pptx` | `features/steps/test_files/tbl-cell.pptx` | Grid alignment across merged cells |
 | `poi/xlsx-jdbc.xlsx` | `test-data/spreadsheet/xlsx-jdbc.xlsx` | Absolute workbook target |
 | `poi/SimpleStrict.xlsx` | `test-data/spreadsheet/SimpleStrict.xlsx` | Strict OOXML namespaces |
@@ -38,6 +42,7 @@ The three csv-spectrum `*_crlf.csv` fixtures have CRLF line endings, including i
 - [Mozilla pdf.js](https://github.com/mozilla/pdf.js/tree/4c9980324e36fe01d793facd690e014e96911cef), [Apache License 2.0](LICENSE-Apache-2.0.txt).
 - The `Type3WordSpacing.pdf` blob matches [PDF Association’s original Type3Test.pdf](https://github.com/pdf-association/pdf-differences/blob/c69c58e13e4c504df1bcd9683dee26ab698d03c7/Type3WordSpacing/Type3Test.pdf), [Apache License 2.0](LICENSE-Apache-2.0.txt).
 - [Mozilla Readability](https://github.com/mozilla/readability/tree/ab4027a8b37669745016869a37a504727992b2ba), [Apache License 2.0](LICENSE-Apache-2.0.txt).
+- [Tesseract OCR test data](https://github.com/tesseract-ocr/test/tree/232ff181c66516116ec0e84c4963f70de15050fd/testing), [Apache License 2.0](LICENSE-Apache-2.0.txt).
 
 ### MIT License (python-pptx)
 
