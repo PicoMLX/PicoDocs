@@ -320,7 +320,31 @@ enum ReadabilityScorer {
             return true
         }
         let elementText = text(element)
-        return elementText.count >= 25 && linkDensity(element) < 0.5
+        return (elementText.count >= 25 || hasArticleMedia(element)) && linkDensity(element) < 0.5
+    }
+
+    private static func hasArticleMedia(_ element: Element) -> Bool {
+        var pending = [element]
+        while let current = pending.popLast() {
+            switch current.tagName().lowercased() {
+            case "a":
+                // A textless linked image has zero text link density. Keep it
+                // subject to the ordinary sibling rules instead of this fallback.
+                continue
+            case "picture", "video", "audio":
+                return true
+            case "img":
+                if !attr(current, "src").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+            case "figure":
+                if current.children().array().contains(where: { $0.tagName() == "figcaption" && !text($0).isEmpty }) {
+                    return true
+                }
+            default:
+                break
+            }
+            pending.append(contentsOf: current.children().array())
+        }
+        return false
     }
 
     // MARK: - Metadata
