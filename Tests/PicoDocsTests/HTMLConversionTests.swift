@@ -137,18 +137,41 @@ struct ReadabilityExtractionTests {
         ).markdown()
     }
 
-    @Test("A longer comment thread cannot replace a short article")
-    func readabilityRetriesPreserveShortArticle() async throws {
+    @Test("A longer comment thread cannot replace or extend a short article", arguments: [false, true])
+    func readabilityRetriesPreserveShortArticle(_ wrapReplies: Bool) async throws {
         let article = "The market will reopen in the town square on Saturday morning. Local growers and bakers return to their usual stalls for the first time since the renovation. The town has posted a map and confirmed the regular opening hours."
         let reply = "The unrelated comment thread discussed different roads, parks, school schedules, events, shops, and street names. The replies are long enough to dominate scoring once the comments wrapper is admitted."
         let replies = String(repeating: "<p>\(reply)</p>", count: 8)
-        let html = "<article class=\"article\"><p>\(article)</p></article><div class=\"comments\"><div>\(replies)</div></div>"
+        let thread = wrapReplies ? "<div>\(replies)</div>" : replies
+        let html = "<article class=\"article\"><p>\(article)</p></article><div class=\"comments\">\(thread)</div>"
 
         let markdown = try await readerMarkdown(html)
         #expect(markdown == article)
         let readability = await Readability(htmlString: html)
         let readable = try await readability.parse()
         #expect(readable.textContent == article)
+    }
+
+    @Test("Retries recover omitted article text alongside an explicit comment section")
+    func readabilityRetriesRecoverArticleContent() async throws {
+        let opening = "The city approved a new trail on Tuesday evening. Council members said the route will provide a safer path between the public library and the community gardens. Construction begins in the spring."
+        let omitted = "The parks director described how the project will improve drainage, replace broken pavement, and add seating for people who use the trail. "
+        let addition = String(repeating: omitted, count: 3)
+        let comment = "An unrelated comment thread about a previous meeting. "
+        let html = """
+        <article class="article"><p>\(opening)</p>
+        <section class="sidebar commentary"><p>\(addition)</p></section>
+        </article>
+        <div id="comments"><p>\(String(repeating: comment, count: 12))</p></div>
+        """
+
+        let markdown = try await readerMarkdown(html)
+        #expect(markdown.contains(opening))
+        #expect(markdown.contains(omitted.trimmingCharacters(in: .whitespaces)))
+        #expect(!markdown.contains(comment.trimmingCharacters(in: .whitespaces)))
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        #expect(readable.textContent == opening + " " + addition.trimmingCharacters(in: .whitespaces))
     }
 
     @Test("Keeps the article body, drops nav and footer boilerplate")

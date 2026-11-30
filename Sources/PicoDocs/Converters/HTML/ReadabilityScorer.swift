@@ -38,6 +38,7 @@ enum ReadabilityScorer {
         static let filterUnlikelyNodes = Self(rawValue: 1 << 0)
         static let classWeights = Self(rawValue: 1 << 1)
         static let filterShortSiblings = Self(rawValue: 1 << 2)
+        static let filterCommentContainers = Self(rawValue: 1 << 3)
     }
 
     private static let initialHeuristics: Heuristics = [.filterUnlikelyNodes, .classWeights, .filterShortSiblings]
@@ -60,7 +61,10 @@ enum ReadabilityScorer {
         var best = first
         for heuristics in retries {
             guard !Task.isCancelled, let document = try? SwiftSoup.parse(html, baseURI) else { break }
-            guard let result = parseAttempt(document, heuristics: heuristics) else { continue }
+            // An established article can gain omitted sections on a retry,
+            // but explicit comments should not earn it a higher length score.
+            let retryHeuristics = articleText == nil ? heuristics : heuristics.union(.filterCommentContainers)
+            guard let result = parseAttempt(document, heuristics: retryHeuristics) else { continue }
             // Relaxing pruning can uncover more text in comments or related
             // stories. Keep a strict selection that already contains an article
             // unless the new selection retains its content.
@@ -89,7 +93,7 @@ enum ReadabilityScorer {
         guard let body = document.body() else { return nil }
 
         let meta = metadata(document)
-        stripUnlikelyNodes(in: body, useClassSignals: heuristics.contains(.filterUnlikelyNodes))
+        stripUnlikelyNodes(in: body, heuristics: heuristics)
 
         // Score the candidate paragraphs and propagate to their ancestors.
         var scores: [ObjectIdentifier: Double] = [:]
@@ -184,20 +188,32 @@ enum ReadabilityScorer {
         "post", "entry", "hentry", "h-entry",
     ]
 
+    // Exact class and ID tokens avoid discarding editorial commentary.
+    private static let commentContainerNames: Set<Substring> = [
+        "comment", "comments", "comment-list", "comments-list", "comment-thread", "comments-thread",
+        "comment-section", "comments-section", "disqus_thread",
+    ]
+
+    private static func isCommentContainer(_ element: Element) -> Bool {
+        let names = (attr(element, "class") + " " + attr(element, "id")).lowercased()
+        return names.split(whereSeparator: \.isWhitespace).contains(where: commentContainerNames.contains)
+    }
+
     /// Recursively removes never-content tags and unlikely-candidate nodes,
     /// pruning whole subtrees in place. We never recurse into a node we remove,
     /// so discarded subtrees aren't processed (cheaper than flattening the whole
     /// tree first, then revisiting children of already-removed ancestors).
-    private static func stripUnlikelyNodes(in element: Element, useClassSignals: Bool) {
+    private static func stripUnlikelyNodes(in element: Element, heuristics: Heuristics) {
         for child in element.children().array() {
             let tag = child.tagName().lowercased()
             // Never strip anchors themselves, but still descend into kept nodes.
             if tag != "a" {
-                if stripTags.contains(tag) {
+                if stripTags.contains(tag)
+                    || (heuristics.contains(.filterCommentContainers) && isCommentContainer(child)) {
                     try? child.remove()
                     continue
                 }
-                if useClassSignals {
+                if heuristics.contains(.filterUnlikelyNodes) {
                     let signature = (attr(child, "class") + " " + attr(child, "id") + " " + attr(child, "role"))
                         .lowercased()
                     if !signature.isEmpty,
@@ -208,7 +224,7 @@ enum ReadabilityScorer {
                     }
                 }
             }
-            stripUnlikelyNodes(in: child, useClassSignals: useClassSignals)
+            stripUnlikelyNodes(in: child, heuristics: heuristics)
         }
     }
 
