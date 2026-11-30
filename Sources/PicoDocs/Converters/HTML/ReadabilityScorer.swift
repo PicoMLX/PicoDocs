@@ -59,7 +59,7 @@ enum ReadabilityScorer {
               let first = parseAttempt(document, heuristics: initialHeuristics) else { return nil }
         guard first.readable.length < retryBelowTextLength else { return first }
 
-        let retainedBlocks = selectedSemanticArticle(in: first.article).map(narrativeBlocks) ?? []
+        let retainedBlocks = selectedArticle(in: first.article).map(narrativeBlocks) ?? []
         var best = first
         for heuristics in retries {
             guard !Task.isCancelled, let document = try? SwiftSoup.parse(html, baseURI) else { break }
@@ -76,16 +76,35 @@ enum ReadabilityScorer {
         element.tagName().lowercased() == "article" || attr(element, "role").lowercased() == "article"
     }
 
-    private static func selectedSemanticArticle(in root: Element) -> Element? {
+    private static func selectedArticle(in root: Element) -> Element? {
         var ancestor: Element? = root
+        var insideNamedArticle = false
         while let element = ancestor {
             if isSemanticArticle(element) { return root }
+            insideNamedArticle = insideNamedArticle || isNamedArticle(element)
             ancestor = element.parent()
         }
         // Sibling assembly can return a wrapper around the selected article.
-        return (try? root.select("article, [role=article]"))?.array().first {
-            text($0).count >= minArticleTextLength
+        if let semantic = (try? root.select("article, [role=article]"))?.array()
+            .first(where: { text($0).count >= minArticleTextLength }) {
+            return semantic
         }
+        if insideNamedArticle { return root }
+        return (try? root.select("div[class], div[id], section[class], section[id]"))?.array().first {
+            isNamedArticle($0) && text($0).count >= minArticleTextLength
+        }
+    }
+
+    // More specific than the scorer's general positive signals: names like
+    // "content" and "page" also occur on site-wide and fallback wrappers.
+    private static let articleNameTokens: Set<Substring> = ["article", "entry", "hentry", "post", "story"]
+
+    private static func isNamedArticle(_ element: Element) -> Bool {
+        let tag = element.tagName().lowercased()
+        guard tag == "div" || tag == "section" else { return false }
+        let signature = (attr(element, "class") + " " + attr(element, "id")).lowercased()
+        guard !negative.contains(where: { signature.contains($0) }) else { return false }
+        return signature.split { !$0.isLetter && !$0.isNumber }.contains(where: articleNameTokens.contains)
     }
 
     /// Collect disjoint text runs at DOM block boundaries, keeping inline

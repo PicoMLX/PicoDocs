@@ -687,6 +687,24 @@ struct ReadabilityExtractionTests {
         #expect(readable.textContent == article)
     }
 
+    @Test("Long nested sidebars cannot replace articles in nonsemantic wrappers", arguments: [
+        "class=\"article\"",
+        "id=\"post-content\"",
+    ])
+    func readabilityRetriesKeepNonsemanticArticle(_ attributes: String) async throws {
+        let article = "The market will reopen in the town square on Saturday morning. Local growers and bakers return to their usual stalls for the first time since the renovation. The town has posted a map and confirmed the regular opening hours."
+        let sidebar = "A separate directory lists roads, parks, school schedules, events, shops, and street names. The directory is updated each month, compiled from public notices, and organized by neighborhood."
+        let paragraphs = String(repeating: "<p>\(sidebar)</p>", count: 8)
+        let html = """
+        <div \(attributes)><p>\(article)</p></div>
+        <section class="sidebar"><div><div>\(paragraphs)</div></div></section>
+        """
+        #expect(try await readerMarkdown(html) == article)
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        #expect(readable.textContent == article)
+    }
+
     @Test("Retries recover omitted article text alongside an explicit comment section", arguments: ["article", "div"])
     func readabilityRetriesRecoverArticleContent(_ tag: String) async throws {
         let opening = "The city approved a new trail on Tuesday evening. Council members said the route will provide a safer path between the public library and the community gardens. Construction begins in the spring."
