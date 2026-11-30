@@ -9,6 +9,17 @@ enum SpreadsheetSharedStrings {
     static func read(
         _ data: Data, maximumItems: Int = 1_000_000, maximumTextBytes: Int = maximumPartBytes
     ) throws -> [String] {
+        try parse(data, maximumItems: maximumItems, maximumTextBytes: maximumTextBytes, tracksPlainItems: false).strings
+    }
+
+    static func editableItems(_ data: Data) throws -> (strings: [String], plain: [Bool]) {
+        let table = try parse(data, maximumItems: 1_000_000, maximumTextBytes: maximumPartBytes, tracksPlainItems: true)
+        return (table.strings, table.plainItems)
+    }
+
+    private static func parse(
+        _ data: Data, maximumItems: Int, maximumTextBytes: Int, tracksPlainItems: Bool
+    ) throws -> StringTableParser {
         try Task.checkCancellation()
         guard data.count <= maximumPartBytes, maximumItems >= 0, maximumTextBytes >= 0 else {
             throw PicoDocsError.parsingError
@@ -17,7 +28,7 @@ enum SpreadsheetSharedStrings {
             try Task.checkCancellation()
             throw PicoDocsError.fileCorrupted
         }
-        let delegate = StringTableParser(maximumItems: maximumItems, maximumTextBytes: maximumTextBytes)
+        let delegate = StringTableParser(maximumItems: maximumItems, maximumTextBytes: maximumTextBytes, tracksPlainItems: tracksPlainItems)
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true
         parser.shouldResolveExternalEntities = false
@@ -26,7 +37,7 @@ enum SpreadsheetSharedStrings {
         try Task.checkCancellation()
         if let failure = delegate.failure { throw failure }
         guard parsed, !delegate.hadParseError, delegate.sawTable else { throw PicoDocsError.fileCorrupted }
-        return delegate.strings
+        return delegate
     }
 
     private final class StringTableParser: NSObject, XMLParserDelegate {
@@ -45,19 +56,24 @@ enum SpreadsheetSharedStrings {
         private static let maximumItemBytes = 32_767 * 14
 
         private let maximumItems: Int
+        private let tracksPlainItems: Bool
         private var remainingTextBytes: Int
         private var remainingItemBytes = maximumItemBytes
         private var path: [Element] = []
         private var tableNamespace: String?
         private var item = ""
+        private var directTexts = 0
+        private var simpleItem = true
         private(set) var strings: [String] = []
+        private(set) var plainItems: [Bool] = []
         private(set) var failure: Error?
         private(set) var hadParseError = false
         var sawTable: Bool { tableNamespace != nil }
 
-        init(maximumItems: Int, maximumTextBytes: Int) {
+        init(maximumItems: Int, maximumTextBytes: Int, tracksPlainItems: Bool) {
             self.maximumItems = maximumItems
             self.remainingTextBytes = maximumTextBytes
+            self.tracksPlainItems = tracksPlainItems
         }
 
         func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
@@ -65,7 +81,17 @@ enum SpreadsheetSharedStrings {
             do {
                 try Task.checkCancellation()
                 guard path.count < 128 else { throw PicoDocsError.fileCorrupted }
-                let element = try start(name, namespace: namespaceURI ?? "")
+                let namespace = namespaceURI ?? ""
+                if tracksPlainItems {
+                    if path.last == .item {
+                        directTexts += 1
+                        simpleItem = simpleItem && name == "t" && namespace == tableNamespace
+                            && attributes.keys.allSatisfy { $0 == "xml:space" }
+                    } else if path.last == .text {
+                        simpleItem = false
+                    }
+                }
+                let element = try start(name, namespace: namespace)
                 path.append(element)
             } catch {
                 failure = error
@@ -89,6 +115,8 @@ enum SpreadsheetSharedStrings {
                 // count and uniqueCount are advisory; bound the actual items.
                 guard strings.count < maximumItems else { throw PicoDocsError.parsingError }
                 item = ""
+                directTexts = 0
+                simpleItem = true
                 remainingItemBytes = Self.maximumItemBytes
                 return .item
             case (.item, "r"):
@@ -125,6 +153,7 @@ enum SpreadsheetSharedStrings {
                     qualifiedName: String?) {
             if path.popLast() == .item {
                 strings.append(item)
+                if tracksPlainItems { plainItems.append(simpleItem && directTexts == 1) }
             }
         }
 
