@@ -184,6 +184,38 @@ struct HTMLConversionTests {
         }
     }
 
+    @Test("Line-wrapped inline TeX alternatives export as single opaque spans", arguments: [true, false])
+    func inlineTeXLineWrapping(_ enhanceReadability: Bool) async throws {
+        let source = #"""
+        <article>
+        <p>A substantial introductory paragraph identifies this article for Readability while providing enough prose
+        to score the same content with both inline math alternatives throughout the common conversion path.</p>
+        <p>Alternate text <math alttext="\{x\}&#10;&#9;+  \{y\}"><mi>visible alt</mi></math> follows.</p>
+        <p>Annotation <math><semantics><mi>visible annotation</mi><annotation encoding="application/x-tex">\{p\}
+          + \{q\}</annotation></semantics></math> follows.</p>
+        </article>
+        """#
+        let result = try await PicoDocsEngine.convert(
+            data: Data(source.utf8), filename: "inline-math.html", enhanceReadability: enhanceReadability
+        )
+        let markdown = result.markdown()
+        let plaintext = try DocumentRenderer.render(result, to: .plaintext)
+        let html = try DocumentRenderer.render(result, to: .html)
+        let formulas = [#"$\{x\} +  \{y\}$"#, #"$\{p\} + \{q\}$"#]
+        for formula in formulas {
+            #expect(markdown.contains(formula))
+            #expect(plaintext.contains(formula))
+            #expect(html.contains(formula))
+        }
+        for (format, path) in [(ExportableFileType.docx, "word/document.xml"), (.pptx, "ppt/slides/slide1.xml")] {
+            let data = try PicoDocsEngine.write(result, to: format)
+            let archive = try Archive(data: data, accessMode: .read)
+            let extracted = try ZIPEntryReader.read(archive, path: path)
+            let xml = String(decoding: try #require(extracted), as: UTF8.self)
+            for formula in formulas { #expect(xml.contains(formula)) }
+        }
+    }
+
     @Test("Display math preserves line breaks alongside fenced code and ordinary Markdown")
     func displayMathRespectsBlockBoundaries() throws {
         let code = #"$$\{literal\}"# + "\n# code$$"

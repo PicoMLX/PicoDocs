@@ -140,9 +140,10 @@ enum HTMLToMarkdown {
                 return value == "block" || value == "true"
             }
             let delimiter = display ? "$$" : "$"
+            let text = content.isTeX && !display ? unfoldInlineTeX(content.text) : content.text
             let formula = content.isTeX
-                ? delimiter + content.text + delimiter
-                : escapeLiteral(content.text, blockSyntax: inList)
+                ? delimiter + text + delimiter
+                : escapeLiteral(text, blockSyntax: inList)
             out += display ? "\n\n\(formula)\n\n" : formula
 
         case "ul", "ol":
@@ -209,6 +210,16 @@ enum HTMLToMarkdown {
         case "mjx-container": return try? element.select("mjx-assistive-mml math").first()
         default: return nil
         }
+    }
+
+    /// Single-dollar spans have one logical line. Remove source indentation
+    /// around wraps while retaining TeX escapes and spacing within each line.
+    private static func unfoldInlineTeX(_ tex: String) -> String {
+        guard tex.rangeOfCharacter(from: .newlines) != nil else { return tex }
+        return tex.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 
     private static func mathContent(_ math: Element) -> (text: String, isTeX: Bool) {
