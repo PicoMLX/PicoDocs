@@ -11,7 +11,7 @@ struct SheetCell {
     let value: SheetValue?
 }
 
-enum SheetValue {
+enum SheetValue: Equatable {
     case sharedString(Int, fallback: String)
     case inlineString(String)
     case literal(String)
