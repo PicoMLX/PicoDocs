@@ -57,6 +57,15 @@ struct CorpusTests {
         #expect(markdown.components(separatedBy: "Caption of the figure").count - 1 == 4)
     }
 
+    @Test("Mozilla's lazy-image fixture recovers both image destinations")
+    func readabilityLazyImages() async throws {
+        let markdown = try await Self.markdown("readability/lazy-image-3.html")
+        let destination = "https://p3-juejin.byteimg.com/tos-cn-i-k3u1fbpfcp/0579d17015b145a88dd93992c6447d7d~tplv-k3u1fbpfcp-watermark"
+        #expect(markdown.contains("![performance.jpg](\(destination).jpg)"))
+        #expect(markdown.contains("![performance.jpg](\(destination).png)"))
+        #expect(markdown.components(separatedBy: "![performance.jpg](").count - 1 == 2)
+    }
+
     private static func markdown(_ path: String) async throws -> String {
         let data = try Fixture.corpusData(path)
         let result = try await PicoDocsEngine.convert(data: data, filename: (path as NSString).lastPathComponent)

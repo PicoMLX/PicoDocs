@@ -16,11 +16,12 @@ struct HTMLConversionTests {
 
     /// Convert an HTML string with Readability off, so the full body is rendered
     /// deterministically (the structural assertions don't depend on scoring).
-    private func fullBodyMarkdown(_ html: String) async throws -> String {
+    private func fullBodyMarkdown(_ html: String, url: URL? = nil) async throws -> String {
         try await PicoDocsEngine.convert(
             data: Data(html.utf8),
             filename: "page.html",
             mimeType: "text/html",
+            url: url,
             enhanceReadability: false
         ).markdown()
     }
@@ -51,6 +52,29 @@ struct HTMLConversionTests {
             enhanceReadability: false
         ).markdown()
         #expect(md.contains("[About](https://example.com/about)"))
+    }
+
+    @Test("Lazy image sources preserve real src values and use the first responsive candidate")
+    func lazyImageSources() async throws {
+        let markdown = try await fullBodyMarkdown("""
+        <html><body>
+        <img alt="Replacement" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+            data-src="images/real.jpg" data-original="unused.jpg">
+        <img alt="Original attribute" src="  " data-original="original.png" data-lazy-src="unused.png">
+        <img alt="Lazy attribute" data-lazy-src="deferred.jpg" data-srcset="unused.jpg 1x">
+        <img alt="Responsive" data-srcset="tiny(1).jpg 1x, large.jpg 2x" srcset="unused.jpg 1x">
+        <img alt="SVG candidate" srcset="data:image/svg+xml,%3Csvg%2F%3E 1x, other.svg 2x">
+        <img alt="Primary source" src="primary.jpg" data-src="unused.jpg">
+        <img alt="Embedded SVG" src="data:image/svg+xml;base64,PHN2Zy8+" data-src="unused.svg">
+        </body></html>
+        """, url: try #require(URL(string: "https://example.com/section/page.html")))
+        #expect(markdown.contains("![Replacement](https://example.com/section/images/real.jpg)"))
+        #expect(markdown.contains("![Original attribute](https://example.com/section/original.png)"))
+        #expect(markdown.contains("![Lazy attribute](https://example.com/section/deferred.jpg)"))
+        #expect(markdown.contains("![Responsive](<https://example.com/section/tiny(1).jpg>)"))
+        #expect(markdown.contains("![SVG candidate](data:image/svg+xml,%3Csvg%2F%3E)"))
+        #expect(markdown.contains("![Primary source](https://example.com/section/primary.jpg)"))
+        #expect(markdown.contains("![Embedded SVG](data:image/svg+xml;base64,PHN2Zy8+)"))
     }
 
     @Test("Tables render as Markdown pipe tables")
@@ -107,10 +131,12 @@ struct ReadabilityExtractionTests {
         It describes the subject and keeps enough natural-language text in the selected element
         to make it possible to check which sibling elements survive pruning.</p>
         <p><img src="/photo.jpg" alt="Editorial photo"></p>
+        <p><img data-src="/deferred.jpg" alt="Deferred editorial photo"></p>
         <p><a href="/shop"><img src="/banner.jpg" alt="Linked advertisement"></a></p>
         </body></html>
         """)
         #expect(markdown.contains("![Editorial photo](/photo.jpg)"))
+        #expect(markdown.contains("![Deferred editorial photo](/deferred.jpg)"))
         #expect(!markdown.contains("/banner.jpg"))
     }
 }

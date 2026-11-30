@@ -19,6 +19,7 @@ These fixtures and reference outputs come from the upstream commits below. `Corp
 | `tika/testEPUB.epub` | `tika-parser-miscoffice-module` test documents | Chapter spine order, headings, and lists |
 | `tika/testEXCEL_signed.xlsx` | `tika-parser-microsoft-module` test documents | Workbook with a digital-signature relationship |
 | `readability/dev418.html` | `test/test-pages/dev418/source.html` | Article and section headings |
+| `readability/lazy-image-3.html` | `test/test-pages/lazy-image-3/source.html` | Lazy images with `data-src` and no `src` |
 
 The three csv-spectrum `*_crlf.csv` fixtures have CRLF line endings, including inside quoted cells. Their upstream Git blobs use LF. All other fixture and reference files match their upstream blobs byte for byte.
 
