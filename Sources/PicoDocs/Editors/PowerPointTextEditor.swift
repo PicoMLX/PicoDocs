@@ -40,12 +40,11 @@ public struct PowerPointTextEditor: Sendable {
     /// Returns supported runs in slide, shape, paragraph, and run order.
     /// All numbers other than native IDs are one-based.
     public func textRuns(in data: Data) throws -> [PowerPointTextRun] {
-        let deck = try Deck(data)
+        var deck = try Deck(data)
         var remaining = 32 * 1024 * 1024
         var result: [PowerPointTextRun] = []
         for slide in deck.slides {
-            let part = try deck.read(slide.path)
-            for target in try PowerPointSlideText(part, slideID: slide.id, slideNumber: slide.number).targets {
+            for target in try deck.text(of: slide).targets {
                 let bytes = target.run.text.utf8.count + target.run.shapeName.utf8.count + 128
                 guard bytes <= remaining else { throw PicoDocsError.parsingError }
                 remaining -= bytes
@@ -60,7 +59,7 @@ public struct PowerPointTextEditor: Sendable {
         try Task.checkCancellation()
         guard !edits.isEmpty else { return data }
         guard edits.count <= 256 else { throw EditError.unsupportedReplacement }
-        let deck = try Deck(data)
+        var deck = try Deck(data)
         guard !deck.isProtected else { throw EditError.unsupportedPresentation }
         var bySlide: [UInt32: [Edit]] = [:]
         var seen = Set<RunAddress>()
@@ -75,8 +74,7 @@ public struct PowerPointTextEditor: Sendable {
         var parts: [String: Data] = [:]
         for slide in deck.slides {
             guard let slideEdits = bySlide.removeValue(forKey: slide.id) else { continue }
-            let part = try deck.read(slide.path)
-            let source = try PowerPointSlideText(part, slideID: slide.id, slideNumber: slide.number)
+            let source = try deck.text(of: slide)
             let targets = Dictionary(uniqueKeysWithValues: source.targets.map { (RunAddress($0.run), $0) })
             var splices: [OOXMLSourceXML.Splice] = []
             for edit in slideEdits {
@@ -128,6 +126,9 @@ public struct PowerPointTextEditor: Sendable {
         let package: PowerPointPackage
         let slides: [Slide]
         let isProtected: Bool
+        private let textStyle: Element?
+        private let xmlBudget = PowerPointXML.Budget()
+        private var parts: PowerPointConverter.PartCache
 
         init(_ data: Data) throws {
             try Task.checkCancellation()
@@ -151,6 +152,9 @@ public struct PowerPointTextEditor: Sendable {
             }
             let slidePaths = try PowerPointConverter.slidePaths(document, archive: package, presentationPath: path)
             let children = PowerPointConverter.selectedChildren(in: root)
+            textStyle = children.first { $0.tagName().lowercased() == "p:defaulttextstyle" }
+            parts = PowerPointConverter.PartCache(archive: package, budget: xmlBudget)
+            parts.styles.register(document)
             let list = children.first { $0.tagName().lowercased() == "p:sldidlst" }
             let identifiers = list.map {
                 PowerPointConverter.selectedChildren(in: $0).filter { $0.tagName().lowercased() == "p:sldid" }
@@ -171,11 +175,24 @@ public struct PowerPointTextEditor: Sendable {
             try package.check()
         }
 
-        func read(_ path: String) throws -> Data {
-            let part = package.read(path, maximumBytes: maximumSlideBytes)
+        mutating func text(of slide: Slide) throws -> PowerPointSlideText {
+            let part = package.read(slide.path, maximumBytes: maximumSlideBytes)
             try package.check()
-            guard let part else { throw PicoDocsError.fileCorrupted }
-            return part
+            guard let part, let document = PowerPointConverter.xml(part, archive: package, budget: xmlBudget) else {
+                try package.check()
+                throw PicoDocsError.fileCorrupted
+            }
+            let relationships = PowerPointConverter.relationships(package, forPart: slide.path)
+            var context = PowerPointConverter.SlideContext(
+                archive: package, partPath: slide.path, relationships: relationships, images: .init()
+            )
+            context.defaultTextStyle = textStyle
+            context.placeholders = parts.placeholders
+            context.styles = PowerPointConverter.StyleChildCache(shared: parts.styles)
+            PowerPointConverter.configureTextInheritance(context: &context, parts: &parts)
+            try package.check()
+            let blocked = try PowerPointConverter.paragraphsWithDefaultLinks(in: document, context: context)
+            return try PowerPointSlideText(part, slideID: slide.id, slideNumber: slide.number, blocked: blocked)
         }
     }
 }

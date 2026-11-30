@@ -98,6 +98,43 @@ struct PowerPointTextEditorTests {
         }
     }
 
+    @Test(arguments: ["paragraph", "listLevel", "presentation"])
+    func excludesParagraphsWithInheritedHyperlinkActions(source: String) throws {
+        let original = try Fixture.data("RepeatedForecast", "pptx")
+        let editor = PowerPointTextEditor()
+        let originalRuns = try editor.textRuns(in: original)
+        let title = try #require(originalRuns.first { $0.slideNumber == 2 && $0.shapeName == "Title" })
+        var parts = try Self.parts(original)
+        let path = source == "presentation" ? "ppt/presentation.xml" : "ppt/slides/slide2.xml"
+        let contents = try #require(parts[path])
+        var xml = String(decoding: contents, as: UTF8.self)
+        let markup: (needle: String, replacement: String)
+        switch source {
+        case "paragraph":
+            markup = ("<a:pPr></a:pPr>",
+                      #"<a:pPr><a:defRPr><a:hlinkMouseOver action="ppaction://hlinkshowjump?jump=nextslide"/></a:defRPr></a:pPr>"#)
+        case "listLevel":
+            markup = ("</a:bodyPr>",
+                      #"</a:bodyPr><a:lstStyle><a:lvl1pPr><a:defRPr><a:hlinkClick action="ppaction://hlinkshowjump?jump=nextslide"/></a:defRPr></a:lvl1pPr></a:lstStyle>"#)
+        default:
+            markup = ("</p:presentation>",
+                      #"<p:defaultTextStyle><a:defPPr><a:defRPr><a:hlinkClick action="ppaction://hlinkshowjump?jump=nextslide"/></a:defRPr></a:defPPr></p:defaultTextStyle></p:presentation>"#)
+        }
+        let insert = try #require(xml.range(of: markup.needle))
+        xml.replaceSubrange(insert, with: markup.replacement)
+        parts[path] = Data(xml.utf8)
+        let linked = PagesConverterTests.makeZip(parts.map { (name: $0.key, data: Array($0.value)) })
+        let runs = try editor.textRuns(in: linked)
+        #expect(!runs.contains(title))
+        if source != "presentation" {
+            #expect(runs.contains { $0.slideNumber == 2 && $0.shapeName == "Body" && $0.text == "Keep bold" })
+            #expect(runs.contains { $0.slideNumber == 1 && $0.text == "Forecast" })
+        }
+        #expect(throws: PowerPointTextEditor.EditError.staleRun) {
+            _ = try editor.applyEdits([.init(run: title, replacement: "Revised")], to: linked)
+        }
+    }
+
     private static func parts(_ data: Data) throws -> [String: Data] {
         let archive = try Archive(data: data, accessMode: .read, pathEncoding: nil)
         var result: [String: Data] = [:]

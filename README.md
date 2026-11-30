@@ -143,7 +143,7 @@ if let title = runs.first(where: { $0.slideNumber == 2 && $0.text == "Forecast" 
 }
 ```
 
-Each replacement covers one complete literal run in a top-level title or text shape in a UTF-8 Transitional or Strict OOXML slide. Batches of up to 256 edits are atomic. Edits preserve the run's formatting and the content of unrelated package parts. Grouped or inherited shapes, fields, hyperlinks, locked shapes, and signed or edit-restricted decks require a separate editing workflow. Use single-line replacement text within a run.
+Each replacement covers one complete literal run in a top-level title or text shape in a UTF-8 Transitional or Strict OOXML slide. Batches of up to 256 edits are atomic. Edits preserve the run's formatting and the content of unrelated package parts. Grouped or inherited shapes, fields, direct or inherited hyperlinks, locked shapes, and signed or edit-restricted decks require a separate editing workflow. Use single-line replacement text within a run.
 
 ### Keynote labels and Numbers lookup
 

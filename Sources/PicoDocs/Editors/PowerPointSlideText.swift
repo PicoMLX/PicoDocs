@@ -30,7 +30,7 @@ struct PowerPointSlideText {
     let bytes: [UInt8]
     let targets: [Target]
 
-    init(_ data: Data, slideID: UInt32, slideNumber: Int) throws {
+    init(_ data: Data, slideID: UInt32, slideNumber: Int, blocked: [UInt32: Set<Int>]) throws {
         let bytes = Array(data)
         self.bytes = bytes
         var presentationNamespace: String?
@@ -73,7 +73,7 @@ struct PowerPointSlideText {
                 if closing {
                     if let complete = shape, !complete.unsupported, complete.propertyCount == 1, complete.bodyCount == 1,
                        let id = complete.id {
-                        for local in complete.localRuns {
+                        for local in complete.localRuns where blocked[id]?.contains(local.paragraph) != true {
                             let snapshot = PowerPointTextRun(
                                 slideID: slideID, slideNumber: slideNumber, shapeID: id, shapeName: complete.name,
                                 paragraphNumber: local.paragraph, runNumber: local.number, text: local.element.text
