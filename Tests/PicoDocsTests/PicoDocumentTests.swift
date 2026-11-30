@@ -95,4 +95,14 @@ struct PicoDocumentTests {
         let named = try await PicoDocsEngine.convert(data: data, filename: "report.csv", mimeType: "text/plain")
         #expect(named.sections.first?.kind == .table)
     }
+
+    @Test("Embedded HTML remains literal inside a source file", arguments: [
+        ("template.py", #"page = "<html><body>Hello</body></html>""#),
+        ("template.js", #"const page = "<html><body>Hello</body></html>";"#),
+        ("template.swift", #"let page = "<html><body>Hello</body></html>""#),
+    ])
+    func sourceFilesRetainLiteralMarkup(_ filename: String, source: String) async throws {
+        let result = try await PicoDocsEngine.convert(data: Data(source.utf8), filename: filename)
+        #expect(result.markdown() == source)
+    }
 }
