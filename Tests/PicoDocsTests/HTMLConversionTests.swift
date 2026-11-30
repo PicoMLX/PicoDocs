@@ -667,6 +667,114 @@ struct ReadabilityExtractionTests {
         ).markdown()
     }
 
+    @Test("A longer comment thread cannot replace or extend a short article", arguments: [
+        ("article", " class=\"article\"", false),
+        ("article", " class=\"article\"", true),
+        ("div", " class=\"article\"", false),
+        ("div", "", false),
+    ])
+    func readabilityRetriesPreserveShortArticle(_ tag: String, _ attributes: String, _ wrapReplies: Bool) async throws {
+        let article = "The market will reopen in the town square on Saturday morning. Local growers and bakers return to their usual stalls for the first time since the renovation. The town has posted a map and confirmed the regular opening hours."
+        let reply = "The unrelated comment thread discussed different roads, parks, school schedules, events, shops, and street names. The replies are long enough to dominate scoring once the comments wrapper is admitted."
+        let replies = String(repeating: "<p>\(reply)</p>", count: 8)
+        let thread = wrapReplies ? "<div>\(replies)</div>" : replies
+        let html = "<\(tag)\(attributes)><p>\(article)</p></\(tag)><div class=\"comments\">\(thread)</div>"
+
+        let markdown = try await readerMarkdown(html)
+        #expect(markdown == article)
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        #expect(readable.textContent == article)
+    }
+
+    @Test("Long nested sidebars cannot replace articles in nonsemantic wrappers", arguments: [
+        "class=\"article\"",
+        "id=\"post-content\"",
+    ])
+    func readabilityRetriesKeepNonsemanticArticle(_ attributes: String) async throws {
+        let article = "The market will reopen in the town square on Saturday morning. Local growers and bakers return to their usual stalls for the first time since the renovation. The town has posted a map and confirmed the regular opening hours."
+        let sidebar = "A separate directory lists roads, parks, school schedules, events, shops, and street names. The directory is updated each month, compiled from public notices, and organized by neighborhood."
+        let paragraphs = String(repeating: "<p>\(sidebar)</p>", count: 8)
+        let html = """
+        <div \(attributes)><p>\(article)</p></div>
+        <section class="sidebar"><div><div>\(paragraphs)</div></div></section>
+        """
+        #expect(try await readerMarkdown(html) == article)
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        #expect(readable.textContent == article)
+    }
+
+    @Test("A narrower retry retains the initial article's editorial media", arguments: [
+        ("<figure><img src=\"photo.jpg\" alt=\"Archive photo\"></figure>", "photo.jpg", "![Archive photo](photo.jpg)"),
+        ("<video controls><source src=\"interview.mp4\"></video>", "interview.mp4", ""),
+        ("<video controls></video>", "<video", ""),
+    ])
+    func readabilityRetriesRetainEditorialMedia(_ media: String, _ htmlMarker: String, _ markdownImage: String) async throws {
+        let opening = "The city approved a new trail on Tuesday evening. Council members said the route will provide a safer path between the public library and the community gardens. Construction begins in the spring."
+        let section = "The planning report describes the paving, drainage, signs, signals, lights, junctions, and benches that will go along the route."
+        let paragraphs = String(repeating: "<p>\(section)</p>", count: 12)
+        let html = """
+        <article class="article">
+        <div><p>\(opening)</p><section class="sidebar commentary">\(paragraphs)</section></div>
+        \(media)</article>
+        """
+
+        let markdown = try await readerMarkdown(html)
+        #expect(markdown.contains(opening))
+        if !markdownImage.isEmpty { #expect(markdown.contains(markdownImage)) }
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        #expect(readable.content.contains(htmlMarker))
+        #expect(readable.textContent.contains(opening))
+    }
+
+    @Test("Retries recover omitted article text alongside an explicit comment section", arguments: ["article", "div"])
+    func readabilityRetriesRecoverArticleContent(_ tag: String) async throws {
+        let opening = "The city approved a new trail on Tuesday evening. Council members said the route will provide a safer path between the public library and the community gardens. Construction begins in the spring."
+        let omitted = "The parks director described how the project will improve drainage, replace broken pavement, and add seating for people who use the trail. "
+        let addition = String(repeating: omitted, count: 3)
+        let closing = "The public library will publish a map when construction starts."
+        let comment = "An unrelated comment thread about a previous meeting. "
+        let html = """
+        <\(tag) class="article"><p>\(opening)</p>
+        <section class="sidebar commentary"><p>\(addition)</p></section>
+        <p>\(closing)</p><figure><img data-src="trail-plan.png" alt="Trail plan"></figure></\(tag)>
+        <div id="comments"><p>\(String(repeating: comment, count: 12))</p></div>
+        """
+
+        let markdown = try await readerMarkdown(html)
+        #expect(markdown.contains(opening))
+        #expect(markdown.contains(omitted.trimmingCharacters(in: .whitespaces)))
+        #expect(!markdown.contains(comment.trimmingCharacters(in: .whitespaces)))
+        #expect(markdown.contains("![Trail plan](trail-plan.png)"))
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        let expected = "\(opening) \(addition.trimmingCharacters(in: .whitespaces)) \(closing)"
+        #expect(readable.textContent == expected)
+        #expect(readable.content.contains("trail-plan.png"))
+    }
+
+    @Test("Retries preserve article attribution and exclude a site footer")
+    func readabilityRetriesKeepOnlyArticleFooter() async throws {
+        let article = "The museum has reopened its ceramics gallery. The new display includes archival photographs and a collection of early studio pieces. School groups can make reservations from next month."
+        let attribution = "Reporting and photographs by the museum archive."
+        let boilerplate = "Website terms cover external links, subscriptions, advertising, and general use. "
+        let html = """
+        <article class="article"><p>\(article)</p>
+        <footer class="article-footer"><p>\(attribution)</p></footer></article>
+        <footer id="footer"><p>\(String(repeating: boilerplate, count: 8))</p></footer>
+        """
+
+        let markdown = try await readerMarkdown(html)
+        #expect(markdown.contains(article))
+        #expect(markdown.contains(attribution))
+        #expect(!markdown.contains(boilerplate.trimmingCharacters(in: .whitespaces)))
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        #expect(readable.textContent == "\(article) \(attribution)")
+    }
+
     @Test("Keeps the article body, drops nav and footer boilerplate")
     func dropsBoilerplate() async throws {
         let html = """
@@ -706,6 +814,42 @@ struct ReadabilityExtractionTests {
         #expect(markdown.contains("![Editorial photo](/photo.jpg)"))
         #expect(markdown.contains("![Deferred editorial photo](/deferred.jpg)"))
         #expect(!markdown.contains("/banner.jpg"))
+    }
+
+    @Test("Equal-scoring articles are selected in document order")
+    func breaksCandidateTiesInDocumentOrder() async throws {
+        let detail = String(repeating: "The paragraph explains the subject in detail, with enough words to be substantial. ", count: 8)
+        let markdown = try await readerMarkdown("""
+        <html><body>
+        <section><div><div><p>Alpha. \(detail)</p></div></div></section>
+        <section><div><div><p>Bravo. \(detail)</p></div></div></section>
+        </body></html>
+        """)
+        #expect(markdown.contains("Alpha."))
+        #expect(!markdown.contains("Bravo."))
+    }
+
+    @Test("Falls back to the whole body when every scoring attempt is too short")
+    func fallsBackForShortDocuments() async throws {
+        let html = "<html><body><p>A short page with a little text.</p></body></html>"
+        #expect(ReadabilityScorer.parse(html, baseURI: "") == nil)
+        let markdown = try await readerMarkdown(html)
+        #expect(markdown.contains("A short page with a little text."))
+    }
+
+    @Test("Keeps the full body when the initial scoring pass has no candidate")
+    func fallsBackWithoutAnInitialCandidate() async throws {
+        let detail = String(repeating: "This side panel has more text than the minimum required to start scoring it. ", count: 8)
+        let html = """
+        <html><body>
+        <h1>Full page heading</h1>
+        <section class="sidebar"><div><div><p>\(detail)</p></div></div></section>
+        </body></html>
+        """
+        #expect(ReadabilityScorer.parse(html, baseURI: "") == nil)
+        let markdown = try await readerMarkdown(html)
+        #expect(markdown.contains("Full page heading"))
+        #expect(markdown.contains("This side panel"))
     }
 }
 

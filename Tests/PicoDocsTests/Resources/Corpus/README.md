@@ -35,8 +35,10 @@ These fixtures and reference outputs come from the upstream commits below. `Corp
 | `readability/dev418.html` | `test/test-pages/dev418/source.html` | Article and section headings |
 | `readability/lazy-image-3.html` | `test/test-pages/lazy-image-3/source.html` | Lazy images with `data-src` and no `src` |
 | `readability/mathjax.html` | `test/test-pages/mathjax/source.html` | MathJax with assistive MathML and adjacent prose |
+| `readability/aclu.html` | `test/test-pages/aclu/source.html` | Article in a panel whose class looks like a sidebar |
+| `readability/medicalnewstoday.html` | `test/test-pages/medicalnewstoday/source.html` | Article in a wrapper whose class looks like a site header |
 
-The three csv-spectrum `*_crlf.csv` fixtures have CRLF line endings, including inside quoted cells. Their upstream Git blobs use LF. The MathJax fixture is trimmed to the first three equations and surrounding text, omitting the script, stylesheet, and other equations. The remaining fixture and reference files match their upstream blobs byte for byte.
+The three csv-spectrum `*_crlf.csv` fixtures have CRLF line endings, including inside quoted cells. Their upstream Git blobs use LF. The MathJax fixture is trimmed to the first three equations and surrounding text, omitting the script, stylesheet, and other equations. The ACLU and Medical News Today fixtures keep their article wrappers, opening paragraphs, and competing footers. The remaining fixture and reference files match their upstream blobs byte for byte.
 
 ## Sources and licenses
 

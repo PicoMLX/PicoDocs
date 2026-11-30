@@ -30,18 +30,204 @@ enum ReadabilityScorer {
     /// Minimum extracted text length to trust the result. Below this we return
     /// `nil` so the caller converts the full body instead of a tiny fragment.
     private static let minArticleTextLength = 140
+    private static let retryBelowTextLength = 500
 
-    /// Best-effort extraction. Never throws: any SwiftSoup error degrades to
-    /// `nil` (caller falls back to full-body conversion).
-    static func parse(_ document: Document) -> Result? {
+    private struct Heuristics: OptionSet {
+        let rawValue: Int
+
+        static let filterUnlikelyNodes = Self(rawValue: 1 << 0)
+        static let classWeights = Self(rawValue: 1 << 1)
+        static let filterShortSiblings = Self(rawValue: 1 << 2)
+        static let filterExplicitBoilerplate = Self(rawValue: 1 << 3)
+    }
+
+    private static let initialHeuristics: Heuristics = [.filterUnlikelyNodes, .classWeights, .filterShortSiblings]
+    // Retries relax broad pruning while continuing to remove explicit
+    // discussion containers and site footers.
+    private static let retries: [Heuristics] = [
+        [.filterExplicitBoilerplate, .classWeights, .filterShortSiblings],
+        [.filterExplicitBoilerplate, .filterShortSiblings],
+        [.filterExplicitBoilerplate],
+    ]
+
+    /// Each attempt reparses the original document because stripping and
+    /// sibling selection both mutate the DOM.
+    static func parse(_ html: String, baseURI: String) -> Result? {
+        // Keep the full-body fallback for pages without a credible initial
+        // candidate. Retries correct short, confidently selected fragments.
+        guard !Task.isCancelled, let document = try? SwiftSoup.parse(html, baseURI),
+              let first = parseAttempt(document, heuristics: initialHeuristics) else { return nil }
+        guard first.readable.length < retryBelowTextLength else { return first }
+
+        let selected = selectedArticle(in: first.article)
+        let retainedBlocks = selected.map(narrativeBlocks) ?? []
+        let retainedMedia: [MediaReference]
+        if let selected {
+            // A source we cannot identify or compare should not be lost to a retry.
+            guard let references = mediaReferences(in: selected) else { return first }
+            retainedMedia = references
+        } else {
+            retainedMedia = []
+        }
+        var best = first
+        for heuristics in retries {
+            guard !Task.isCancelled, let document = try? SwiftSoup.parse(html, baseURI) else { break }
+            guard let result = parseAttempt(document, heuristics: heuristics) else { continue }
+            // Recovered blocks can appear between the original paragraphs.
+            guard retains(retainedBlocks, in: result.readable.textContent),
+                  retainsMedia(retainedMedia, in: result.article) else { continue }
+            if result.readable.length >= retryBelowTextLength { return result }
+            if result.readable.length > best.readable.length { best = result }
+        }
+        return best
+    }
+
+    private static func isSemanticArticle(_ element: Element) -> Bool {
+        element.tagName().lowercased() == "article" || attr(element, "role").lowercased() == "article"
+    }
+
+    private static func selectedArticle(in root: Element) -> Element? {
+        var ancestor: Element? = root
+        var insideNamedArticle = false
+        while let element = ancestor {
+            if isSemanticArticle(element) { return root }
+            insideNamedArticle = insideNamedArticle || isNamedArticle(element)
+            ancestor = element.parent()
+        }
+        // Sibling assembly can return a wrapper around the selected article.
+        if let semantic = (try? root.select("article, [role=article]"))?.array()
+            .first(where: { text($0).count >= minArticleTextLength }) {
+            return semantic
+        }
+        if insideNamedArticle { return root }
+        return (try? root.select("div[class], div[id], section[class], section[id]"))?.array().first {
+            isNamedArticle($0) && text($0).count >= minArticleTextLength
+        }
+    }
+
+    // More specific than the scorer's general positive signals: names like
+    // "content" and "page" also occur on site-wide and fallback wrappers.
+    private static let articleNameTokens: Set<Substring> = ["article", "entry", "hentry", "post", "story"]
+
+    private static func isNamedArticle(_ element: Element) -> Bool {
+        let tag = element.tagName().lowercased()
+        guard tag == "div" || tag == "section" else { return false }
+        let signature = (attr(element, "class") + " " + attr(element, "id")).lowercased()
+        guard !negative.contains(where: { signature.contains($0) }) else { return false }
+        return signature.split { !$0.isLetter && !$0.isNumber }.contains(where: articleNameTokens.contains)
+    }
+
+    /// Collect disjoint text runs at DOM block boundaries, keeping inline
+    /// phrases and visible text in mixed-content containers together.
+    private static func narrativeBlocks(in root: Element) -> [String] {
+        var pending: [(Node, Bool)] = [(root, false)]
+        var blocks: [String] = []
+        var inlineText = ""
+        func flush() {
+            let block = StringUtil.normaliseWhitespace(inlineText).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !block.isEmpty { blocks.append(block) }
+            inlineText = ""
+        }
+        while let (node, exiting) = pending.popLast() {
+            if exiting {
+                flush()
+            } else if let text = node as? TextNode {
+                inlineText += text.getWholeText()
+            } else if let element = node as? Element {
+                if element.isBlock() {
+                    flush()
+                    pending.append((element, true))
+                } else if element.tagName().lowercased() == "br" {
+                    inlineText.append(" ")
+                }
+                pending.append(contentsOf: element.getChildNodes().reversed().map { ($0, false) })
+            }
+        }
+        flush()
+        return blocks
+    }
+
+    private static func retains(_ blocks: [String], in candidate: String) -> Bool {
+        guard !blocks.isEmpty else { return true }
+        let normalized = StringUtil.normaliseWhitespace(candidate)
+        var start = normalized.startIndex
+        for block in blocks {
+            guard let match = normalized.range(of: block, options: .literal, range: start..<normalized.endIndex) else {
+                return false
+            }
+            start = match.upperBound
+        }
+        return true
+    }
+
+    private struct MediaReference: Equatable {
+        let kind: String
+        let source: String
+    }
+
+    /// Capture media in document order, with a cap on references and URL bytes.
+    private static func mediaReferences(in root: Element) -> [MediaReference]? {
+        var pending = [root]
+        var references: [MediaReference] = []
+        var remainingBytes = 64 * 1024
+        while let element = pending.popLast() {
+            let kind = element.tagName().lowercased()
+            let children = element.children().array()
+            pending.append(contentsOf: children.reversed())
+            let source: String
+            switch kind {
+            case "img":
+                source = HTMLToMarkdown.imageSource(element)
+            case "picture":
+                guard children.contains(where: { $0.tagName().lowercased() == "img" }) else { return nil }
+                continue
+            case "video", "audio":
+                source = attr(element, "src").trimmingCharacters(in: .whitespacesAndNewlines)
+                if source.isEmpty {
+                    guard children.contains(where: { $0.tagName().lowercased() == "source" }) else { return nil }
+                    continue
+                }
+            case "source":
+                switch element.parent()?.tagName().lowercased() {
+                case "picture":
+                    source = HTMLToMarkdown.imageSource(element)
+                case "video", "audio":
+                    source = attr(element, "src").trimmingCharacters(in: .whitespacesAndNewlines)
+                default:
+                    continue
+                }
+            default:
+                continue
+            }
+            guard !source.isEmpty, references.count < 128, source.utf8.count <= remainingBytes else { return nil }
+            let resolved = HTMLToMarkdown.resolvedMediaSource(source, in: element)
+            guard resolved.utf8.count <= remainingBytes else { return nil }
+            remainingBytes -= resolved.utf8.count
+            references.append(MediaReference(kind: kind, source: resolved))
+        }
+        return references
+    }
+
+    private static func retainsMedia(_ initial: [MediaReference], in candidate: Element) -> Bool {
+        guard !initial.isEmpty else { return true }
+        guard let references = mediaReferences(in: candidate) else { return false }
+        var next = 0
+        for reference in references where reference == initial[next] {
+            next += 1
+            if next == initial.count { return true }
+        }
+        return false
+    }
+
+    private static func parseAttempt(_ document: Document, heuristics: Heuristics) -> Result? {
         guard let body = document.body() else { return nil }
 
         let meta = metadata(document)
-        stripUnlikelyNodes(in: body)
+        stripUnlikelyNodes(in: body, heuristics: heuristics)
 
         // Score the candidate paragraphs and propagate to their ancestors.
         var scores: [ObjectIdentifier: Double] = [:]
-        var candidates: [ObjectIdentifier: Element] = [:]
+        var candidates: [Element] = []
 
         for paragraph in scoreableNodes(in: body) {
             let innerText = text(paragraph)
@@ -57,8 +243,9 @@ enum ReadabilityScorer {
             for (level, ancestor) in ancestors.enumerated() {
                 let key = ObjectIdentifier(ancestor)
                 if scores[key] == nil {
-                    scores[key] = baseScore(ancestor)
-                    candidates[key] = ancestor
+                    let weight = heuristics.contains(.classWeights) ? classWeight(ancestor) : 0
+                    scores[key] = baseScore(ancestor) + weight
+                    candidates.append(ancestor)
                 }
                 let divider: Double = level == 0 ? 1 : (level == 1 ? 2 : Double(level) * 3)
                 scores[key, default: 0] += contentScore / divider
@@ -66,9 +253,11 @@ enum ReadabilityScorer {
         }
 
         // Scale each candidate by (1 - link density) and pick the best.
+        // Discovery order breaks ties consistently across fresh parses.
         var bestCandidate: Element?
         var topScore = -Double.greatestFiniteMagnitude
-        for (key, element) in candidates {
+        for element in candidates {
+            let key = ObjectIdentifier(element)
             let scaled = (scores[key] ?? 0) * (1 - linkDensity(element))
             scores[key] = scaled
             if scaled > topScore {
@@ -78,7 +267,10 @@ enum ReadabilityScorer {
         }
         guard let topCandidate = bestCandidate else { return nil }
 
-        let article = assembleArticle(topCandidate, topScore: topScore, scores: scores)
+        let article = assembleArticle(
+            topCandidate, topScore: topScore, scores: scores,
+            minSiblingTextLength: heuristics.contains(.filterShortSiblings) ? 25 : 1
+        )
 
         let articleText = text(article)
         guard articleText.count >= minArticleTextLength else { return nil }
@@ -127,30 +319,46 @@ enum ReadabilityScorer {
     ]
     private static let equationTags: Set<String> = ["math", "mjx-container"]
 
+    // Exact class and ID tokens avoid discarding editorial commentary.
+    private static let commentContainerNames: Set<Substring> = [
+        "comment", "comments", "comment-list", "comments-list", "comment-thread", "comments-thread",
+        "comment-section", "comments-section", "disqus_thread",
+    ]
+
+    private static func isCommentContainer(_ element: Element) -> Bool {
+        let names = (attr(element, "class") + " " + attr(element, "id")).lowercased()
+        return names.split(whereSeparator: \.isWhitespace).contains(where: commentContainerNames.contains)
+    }
+
     /// Recursively removes never-content tags and unlikely-candidate nodes,
     /// pruning whole subtrees in place. We never recurse into a node we remove,
     /// so discarded subtrees aren't processed (cheaper than flattening the whole
     /// tree first, then revisiting children of already-removed ancestors).
-    private static func stripUnlikelyNodes(in element: Element) {
+    private static func stripUnlikelyNodes(in element: Element, heuristics: Heuristics, insideArticle: Bool = false) {
+        let articleContext = insideArticle || isSemanticArticle(element)
         for child in element.children().array() {
             let tag = child.tagName().lowercased()
             // Never strip anchors themselves, but still descend into kept nodes.
             if tag != "a" {
-                if stripTags.contains(tag) {
+                let siteFooter = !articleContext && (tag == "footer" || attr(child, "role").lowercased() == "contentinfo")
+                if stripTags.contains(tag)
+                    || (heuristics.contains(.filterExplicitBoilerplate) && (siteFooter || isCommentContainer(child))) {
                     try? child.remove()
                     continue
                 }
-                let signature = (attr(child, "class") + " " + attr(child, "id") + " " + attr(child, "role"))
-                    .lowercased()
                 // MathJax adds CtxtMenu classes to the equation itself.
-                if !equationTags.contains(tag), !signature.isEmpty,
-                   unlikely.contains(where: { signature.contains($0) }),
-                   !maybe.contains(where: { signature.contains($0) }) {
-                    try? child.remove()
-                    continue
+                if heuristics.contains(.filterUnlikelyNodes), !equationTags.contains(tag) {
+                    let signature = (attr(child, "class") + " " + attr(child, "id") + " " + attr(child, "role"))
+                        .lowercased()
+                    if !signature.isEmpty,
+                       unlikely.contains(where: { signature.contains($0) }),
+                       !maybe.contains(where: { signature.contains($0) }) {
+                        try? child.remove()
+                        continue
+                    }
                 }
             }
-            stripUnlikelyNodes(in: child)
+            stripUnlikelyNodes(in: child, heuristics: heuristics, insideArticle: articleContext)
         }
     }
 
@@ -194,7 +402,7 @@ enum ReadabilityScorer {
         default:
             score = 0
         }
-        return score + classWeight(element)
+        return score
     }
 
     /// +/- weight from positive/negative class & id signals.
@@ -243,7 +451,9 @@ enum ReadabilityScorer {
     /// per-node base URIs (link resolution) are preserved — the same ordered set
     /// as Readability's "wrap siblings in a new container", without allocating a
     /// node or relying on element-construction APIs.
-    private static func assembleArticle(_ topCandidate: Element, topScore: Double, scores: [ObjectIdentifier: Double]) -> Element {
+    private static func assembleArticle(
+        _ topCandidate: Element, topScore: Double, scores: [ObjectIdentifier: Double], minSiblingTextLength: Int
+    ) -> Element {
         // A candidate inside a table renders correctly only from the <table>
         // (otherwise the cells are concatenated instead of forming a table).
         let candidate = enclosingTable(of: topCandidate) ?? topCandidate
@@ -273,7 +483,7 @@ enum ReadabilityScorer {
         for child in root.getChildNodes() {
             if let element = child as? Element {
                 if element === anchor { continue }
-                if !keepAsArticleContent(element, threshold: threshold, scores: scores) {
+                if !keepAsArticleContent(element, threshold: threshold, scores: scores, minTextLength: minSiblingTextLength) {
                     try? element.remove()
                 }
             } else if let textNode = child as? TextNode {
@@ -317,7 +527,9 @@ enum ReadabilityScorer {
     /// `<ul>`/`<section>`/`<table>`/`<header>` — must read like content (real
     /// text, low link density), so navigation and related-link blocks are dropped
     /// rather than kept by tag alone.
-    private static func keepAsArticleContent(_ element: Element, threshold: Double, scores: [ObjectIdentifier: Double]) -> Bool {
+    private static func keepAsArticleContent(
+        _ element: Element, threshold: Double, scores: [ObjectIdentifier: Double], minTextLength: Int
+    ) -> Bool {
         if unconditionalKeepTags.contains(element.tagName().lowercased()) {
             return true
         }
@@ -325,7 +537,7 @@ enum ReadabilityScorer {
             return true
         }
         let elementText = text(element)
-        let qualifies = elementText.count >= 25 || hasMediaOrMath(element)
+        let qualifies = elementText.count >= minTextLength || hasMediaOrMath(element)
             || (element.tagName() == "p" && !elementText.isEmpty && isBesideEquation(element))
         return qualifies && linkDensity(element) < 0.5
     }
