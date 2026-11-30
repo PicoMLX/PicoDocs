@@ -36,6 +36,21 @@ enum MarkdownLiteral {
     /// Verbatim converters predate canonical Markdown escaping. Protect their
     /// literal backslashes before the renderer decodes generated escapes.
     static func escapeBackslashes(_ text: String, paragraphEndLines: Set<Int> = [], structuralText: String? = nil) -> String {
+        transformVerbatim(text, paragraphEndLines: paragraphEndLines, structuralText: structuralText,
+                          plain: escapeProseBackslashes, tableCode: { MarkdownTableCell.codePipes($0, encoding: true) })
+    }
+
+    /// Native text may contain dollar pairs. Keep recognized math-like text
+    /// literal after projecting styles and backslashes into Markdown.
+    static func escapeLiteralMath(_ text: String) -> String {
+        guard text.utf8.contains(0x24) else { return text }
+        return transformVerbatim(text, paragraphEndLines: [], structuralText: nil,
+                                 plain: { $0 }, tableCode: { $0 }, math: { escapeStructural($0, characters: "$") })
+    }
+
+    private static func transformVerbatim(_ text: String, paragraphEndLines: Set<Int>, structuralText: String?,
+                                          plain: (String) -> String, tableCode: (String) -> String,
+                                          math: ((String) -> String)? = nil) -> String {
         var openingFence: (character: Character, length: Int)?
         var inFence: Bool { openingFence != nil }
         var fenceList: (base: Int, content: Int)?
@@ -45,9 +60,7 @@ enum MarkdownLiteral {
         var prose = ""
         var output = ""
         func flushProse() {
-            output += MarkdownTableCell.mapCodeSpans(prose, code: { $0 }, plain: {
-                escapeProseBackslashes($0)
-            })
+            output += MarkdownTableCell.mapCodeSpans(prose, code: { $0 }, math: math, plain: plain)
             prose = ""
         }
         let lines = text.components(separatedBy: "\n")
@@ -61,7 +74,10 @@ enum MarkdownLiteral {
                 nextIsIndented = structuralLines[index].hasPrefix("    ") || structuralLines[index].hasPrefix("\t")
             }
         }
+        var displayMath = math == nil ? nil : MarkdownBlockParser.DisplayMathBlocks(text)
+        var nextDisplayLine = 0
         for (index, line) in lines.enumerated() {
+            if index < nextDisplayLine { continue }
             let structure = structuralLines[index]
             let blank = structure.trimmingCharacters(in: .whitespaces).isEmpty
             if inFence, let container = fenceList, !blank,
@@ -98,6 +114,12 @@ enum MarkdownLiteral {
             } else if inFence {
                 output += line
                 if index < lines.count - 1 { output += "\n" }
+            } else if let math, let end = displayMath?.end(startingAt: index, lines: lines) {
+                // The block parser recognizes display TeX across blank lines.
+                flushProse()
+                output += math(lines[index..<end].joined(separator: "\n"))
+                if end < lines.count { output += "\n" }
+                nextDisplayLine = end
             } else if line.trimmingCharacters(in: .whitespaces) == listRestartBoundary {
                 // Literal imports must not accidentally create an internal block boundary.
                 flushProse()
@@ -113,7 +135,7 @@ enum MarkdownLiteral {
                 flushProse()
                 var cell = "", escaped = false
                 func flushCell() {
-                    output += MarkdownTableCell.mapCodeSpans(cell, code: { MarkdownTableCell.codePipes($0, encoding: true) }, plain: { escapeProseBackslashes($0) })
+                    output += MarkdownTableCell.mapCodeSpans(cell, code: tableCode, math: math, plain: plain)
                     cell = ""
                 }
                 for character in line {
@@ -164,7 +186,7 @@ enum MarkdownLiteral {
     }
 
     /// Keep inserted escapes beside their source character across style and link runs.
-    static func escapeProjection(_ text: String, boundaries: Set<Int>, paragraphSeparators: Set<UInt16> = [], softSeparators: Set<UInt16> = [], structuralText: String? = nil) -> (after: [Int], before: Set<Int>) {
+    static func escapeProjection(_ text: String, boundaries: Set<Int>, paragraphSeparators: Set<UInt16> = [], softSeparators: Set<UInt16> = [], structuralText: String? = nil, literalMath: Bool = false) -> (after: [Int], before: Set<Int>) {
         let source = Array(text.utf16)
         // Replacing each separator with one LF preserves UTF-16 source offsets.
         let separators = paragraphSeparators.union(softSeparators)
@@ -174,7 +196,8 @@ enum MarkdownLiteral {
             line += 1
         }
         let context = String(decoding: source.map { separators.contains($0) ? 0x0A : $0 }, as: UTF16.self)
-        let escaped = Array(escapeBackslashes(context, paragraphEndLines: paragraphEndLines, structuralText: structuralText).utf16)
+        let projected = escapeBackslashes(context, paragraphEndLines: paragraphEndLines, structuralText: structuralText)
+        let escaped = Array((literalMath ? escapeLiteralMath(projected) : projected).utf16)
         var counts = Array(repeating: 0, count: source.count)
         var i = 0, j = 0
         var before: Set<Int> = []
@@ -209,7 +232,7 @@ enum MarkdownLiteral {
     /// section provenance and already-generated table/image Markdown.
     static func escapeSectionBackslashes(_ sections: [DocumentSection]) -> [DocumentSection] {
         var result = sections
-        let projection = escapeProjection(sections.filter { $0.kind != .image }.map(\.markdown).joined(separator: "\n\n"), boundaries: [])
+        let projection = escapeProjection(sections.filter { $0.kind != .image }.map(\.markdown).joined(separator: "\n\n"), boundaries: [], literalMath: true)
         var offset = 0
         for index in result.indices where result[index].kind != .image {
             let source = Array(result[index].markdown.utf16)

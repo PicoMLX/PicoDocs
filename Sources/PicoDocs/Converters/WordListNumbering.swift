@@ -175,7 +175,7 @@ final class WordListNumbering {
         case "bullet":
             if suffix.isEmpty {
                 let label = definition?.text ?? "•"
-                marker = "- " + label.map { #"\`*_{}[]<>"#.contains($0) ? "\\" + String($0) : String($0) }.joined()
+                marker = "- " + MarkdownLiteral.escapePunctuation(label, characters: #"\`*_{}[]<>$"#)
             } else { marker = "-" + suffix }
         default:
             let simple = Self.formattedNumber(count, format: definition?.format ?? "decimal", language: definition?.language ?? language) + "."
@@ -187,7 +187,7 @@ final class WordListNumbering {
             }
             if ["\(count).", "\(count))"].contains(label), String(count).count <= 9, !suffix.isEmpty { marker = label + suffix }
             else {
-                let escaped = label.map { #"\`*_{}[]<>"#.contains($0) ? "\\" + String($0) : String($0) }.joined()
+                let escaped = MarkdownLiteral.escapePunctuation(label, characters: #"\`*_{}[]<>$"#)
                 marker = "- " + escaped + suffix
             }
         }

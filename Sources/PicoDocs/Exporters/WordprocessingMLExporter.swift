@@ -381,11 +381,12 @@ public struct WordprocessingMLExporter: DocumentExporter {
                 body += paragraph(pPr: "<w:pPr><w:pStyle w:val=\"PicoCodeBlock\"/></w:pPr>", content: content)
 
             case .blockquote(let lines):
+                let segments = DocumentRenderer.quoteDisplaySegments(lines)
                 let pPr = "<w:pPr><w:pStyle w:val=\"Quote\"/></w:pPr>"
                 let separator = "<w:r><w:br/></w:r>"
-                do { try documentBudget.reserve(max(0, lines.count - 1) * separator.utf8.count) }
+                do { try documentBudget.reserve(max(0, segments.count - 1) * separator.utf8.count) }
                 catch { failure = error; return }
-                let content = lines.map(inlineRuns).joined(separator: separator)
+                let content = segments.map(inlineRuns).joined(separator: separator)
                 body += paragraph(pPr: pPr, content: content)
 
             case .list(let list):
@@ -482,7 +483,11 @@ public struct WordprocessingMLExporter: DocumentExporter {
                 case .lineBreak(let hard):
                     out += hard ? markup("<w:r><w:br/></w:r>") : textRun(" ", bold: bold, italic: italic, monospace: false)
                 case .code(let s):
-                    out += textRun(s, bold: bold, italic: italic, monospace: true)
+                    for (index, line) in s.components(separatedBy: "\n").enumerated() {
+                        guard checkCancellation() else { return out }
+                        if index > 0 { out += markup("<w:r><w:br/></w:r>") }
+                        out += textRun(line, bold: bold, italic: italic, monospace: true)
+                    }
                 case .strong(let children):
                     out += renderRuns(children, bold: true, italic: italic)
                 case .emphasis(let children):

@@ -53,7 +53,7 @@ struct ReadabilityCorpusHarness {
 
     @Test("Scoring keeps link labels and math text while excluding image metadata and destinations")
     func scoresVisibleText() throws {
-        let markdown = #"[Read article](https://example.test/missing) $x\_y$ ![missing](https://example.test/missing.png)"#
+        let markdown = #"[Read article](https://example.test/missing) $x_y$ ![missing](https://example.test/missing.png)"#
         let expectedHTML = #"<p>Read article $x_y$ missing <img alt="reference-only" src="/reference"></p>"#
         let result = try Self.score(markdown: markdown, expectedHTML: expectedHTML, page: "example")
         #expect(result.recall == 0.75)

@@ -229,6 +229,7 @@ enum ReadabilityScorer {
         "and", "article", "body", "column", "content", "main", "shadow",
         "post", "entry", "hentry", "h-entry",
     ]
+    private static let equationTags: Set<String> = ["math", "mjx-container"]
 
     // Exact class and ID tokens avoid discarding editorial commentary.
     private static let commentContainerNames: Set<Substring> = [
@@ -257,7 +258,8 @@ enum ReadabilityScorer {
                     try? child.remove()
                     continue
                 }
-                if heuristics.contains(.filterUnlikelyNodes) {
+                // MathJax adds CtxtMenu classes to the equation itself.
+                if heuristics.contains(.filterUnlikelyNodes), !equationTags.contains(tag) {
                     let signature = (attr(child, "class") + " " + attr(child, "id") + " " + attr(child, "role"))
                         .lowercased()
                     if !signature.isEmpty,
@@ -397,7 +399,10 @@ enum ReadabilityScorer {
                     try? element.remove()
                 }
             } else if let textNode = child as? TextNode {
-                if !textNode.getWholeText().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // MathJax can leave parts of a sentence as loose text next to
+                // an equation, outside the surrounding paragraph tags.
+                if !textNode.getWholeText().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !isBesideEquation(textNode) {
                     try? textNode.remove()
                 }
             }
@@ -444,10 +449,26 @@ enum ReadabilityScorer {
             return true
         }
         let elementText = text(element)
-        return (elementText.count >= minTextLength || hasArticleMedia(element)) && linkDensity(element) < 0.5
+        let qualifies = elementText.count >= minTextLength || hasMediaOrMath(element)
+            || (element.tagName() == "p" && !elementText.isEmpty && isBesideEquation(element))
+        return qualifies && linkDensity(element) < 0.5
     }
 
-    private static func hasArticleMedia(_ element: Element) -> Bool {
+    private static func isBesideEquation(_ node: Node) -> Bool {
+        func reachesEquation(from neighbor: Node?, step: (Node) -> Node?) -> Bool {
+            var neighbor = neighbor
+            while let text = neighbor as? TextNode,
+                  text.getWholeText().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                neighbor = step(text)
+            }
+            guard let element = neighbor as? Element else { return false }
+            return equationTags.contains(element.tagName().lowercased())
+        }
+        return reachesEquation(from: node.previousSibling(), step: { $0.previousSibling() })
+            || reachesEquation(from: node.nextSibling(), step: { $0.nextSibling() })
+    }
+
+    private static func hasMediaOrMath(_ element: Element) -> Bool {
         var pending = [element]
         while let current = pending.popLast() {
             switch current.tagName().lowercased() {
@@ -455,7 +476,7 @@ enum ReadabilityScorer {
                 // A textless linked image has zero text link density. Keep it
                 // subject to the ordinary sibling rules instead of this fallback.
                 continue
-            case "picture", "video", "audio":
+            case "picture", "video", "audio", "math", "mjx-container":
                 return true
             case "img":
                 if !HTMLToMarkdown.imageSource(current).isEmpty { return true }

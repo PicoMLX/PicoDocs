@@ -176,6 +176,7 @@ struct OCRTests {
         let source = #"""
         Use `<account>`, \<b\>, and <account> as literal text.
         See <https://docs.example/account> or <help@docs.example>.
+        Compare $25 at <https://quotes.example/$usd$> or <quotes$desk$@docs.example> with $\{x\}$.
         [Angle destination](<https://docs.example/search?q=a&b>)
 
         ```html
@@ -199,11 +200,43 @@ struct OCRTests {
         #expect(html.contains("&lt;script&gt;literalExample()&lt;/script&gt;"))
         #expect(html.contains("<a href=\"https://docs.example/account\">https://docs.example/account</a>"))
         #expect(html.contains("<a href=\"mailto:help@docs.example\">help@docs.example</a>"))
+        #expect(html.contains("<a href=\"https://quotes.example/$usd$\">https://quotes.example/$usd$</a>"))
+        #expect(html.contains("<a href=\"mailto:quotes$desk$@docs.example\">quotes$desk$@docs.example</a>"))
+        #expect(html.contains("Compare $25 at <a "))
+        #expect(html.contains(#"with $\{x\}$."#))
+        #expect(!projected.text.contains("data-picodocs-tex"))
         #expect(html.contains("<a href=\"https://docs.example/search?q=a&amp;b\">Angle destination</a>"))
         #expect(html.contains("Keep this text."))
         for removed in ["<script", "removeThisScript", "Also remove this line", "<img", "media.example"] {
             #expect(!html.contains(removed))
         }
+    }
+
+    @Test func structuredOCRKeepsTeXSeparateFromLiteralDollarsAndCode() throws {
+        let formula = #"$\{x\}_i$"#
+        let code = #"`price  $20`"#
+        let display = #"""
+        $$\begin{aligned}
+        |x| &= \{y\} \\
+
+        z &= 2
+        \end{aligned}$$
+        """#
+        let source = "Formula " + formula + #" and literal \$x\_\{i\}\$. "#
+            + code + " [Source](https://docs.example/math)"
+            + "\n\n" + display
+        var projection = OCRMarkdown()
+        let page = try projection.project(OCRResult(text: "", markdown: source), pageNumber: 1)
+        #expect(page.text.contains(formula))
+        #expect(page.text.contains(#"\$x\_\{i\}\$"#))
+        #expect(page.text.contains(code))
+        #expect(page.text.contains("[Source](https://docs.example/math)"))
+        #expect(page.text.contains(display))
+        let result = ConverterResult(sections: [.init(markdown: page.text)])
+        let html = try DocumentRenderer.render(result, to: .html)
+        #expect(html.contains(formula))
+        #expect(html.contains("$x_{i}$. <code>price  $20</code>"))
+        #expect(!html.contains("data-picodocs-tex"))
     }
 
     @Test func structuredOCRPreservesListOrdinalsAndCodeBlankLines() throws {

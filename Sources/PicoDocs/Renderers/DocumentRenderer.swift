@@ -180,7 +180,7 @@ public enum DocumentRenderer {
             case .rule:
                 return "---"
             case .blockquote(let lines):
-                return lines.map { stripInline($0, footnoteNumbers: numbers) }.joined(separator: "\n")
+                return quoteDisplaySegments(lines).map { stripInline($0, footnoteNumbers: numbers) }.joined(separator: "\n")
             case .list(let list):
                 let items = list.items
                 return items.map { item in
@@ -224,13 +224,51 @@ public enum DocumentRenderer {
         guard depth < maxListNesting else { return (item, []) }
         var blocks = parseBlocks(item)
         guard case .paragraph(let lead)? = blocks.first else { return ("", blocks) }
+        if lead.hasPrefix("$$"), lead.contains("\n") {
+            // The leading prose renderer collapses soft wraps. Keep display
+            // equations in the block renderer to preserve physical TeX lines.
+            let lines = lead.components(separatedBy: "\n")
+            var display = MarkdownBlockParser.DisplayMathBlocks(lead)
+            if display.end(startingAt: 0, lines: lines) == lines.count { return ("", blocks) }
+        }
         blocks.removeFirst()
         return (lead, blocks)
     }
 
     private static let maxListNesting = 16
 
+    /// Keep ordinary quoted lines separate while feeding each full display
+    /// equation to the inline renderer, including its original line endings.
+    static func quoteDisplaySegments(_ lines: [String]) -> [String] {
+        guard lines.dropLast().contains(where: { $0.drop(while: { $0 == " " || $0 == "\t" }).hasPrefix("$$") }) else {
+            return lines
+        }
+        var display = MarkdownBlockParser.DisplayMathBlocks(lines.joined(separator: "\n"))
+        var fence: (character: Character, length: Int)?
+        var segments: [String] = []
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            if let opening = fence {
+                if MarkdownBlockParser.closesFence(line, opening: opening) { fence = nil }
+            } else if let opening = MarkdownBlockParser.fence(line.trimmingCharacters(in: .whitespaces)) {
+                fence = opening
+            } else if let end = display.end(startingAt: index, lines: lines) {
+                segments.append(lines[index..<end].joined(separator: "\n"))
+                index = end
+                continue
+            }
+            segments.append(line)
+            index += 1
+        }
+        return segments
+    }
+
     // MARK: - HTML
+
+    /// Used only in the internal OCR projection. Raw markup cannot provide
+    /// this attribute because the projection strips source tag attributes.
+    static let ocrTeXAttribute = "data-picodocs-tex"
 
     /// The optional projection is used only for HTML that will be parsed and
     /// sanitized internally. It receives prose with code and links set aside.
@@ -377,7 +415,7 @@ public enum DocumentRenderer {
             case .heading(let level, let text):
                 return "<h\(level)>\(try inlineHTML(text, footnoteNumbers: numbers, budget: budget))</h\(level)>"
             case .paragraph(let text):
-                let html = try inlineHTML(text, footnoteNumbers: numbers, budget: budget).replacingOccurrences(of: "\n", with: "<br>\n")
+                let html = try inlineHTML(text, footnoteNumbers: numbers, breakParagraphLines: true, budget: budget)
                 return "<p>\(html)</p>"
             case .code(let code):
                 let escaped = try boundedEscapeHTML(restoredCodeText(code), maximumBytes: budget.remaining)
@@ -386,7 +424,8 @@ public enum DocumentRenderer {
             case .rule:
                 return "<hr>"
             case .blockquote(let lines):
-                let inner = try lines.map { try inlineHTML($0, footnoteNumbers: numbers, budget: budget) }.joined(separator: "<br>\n")
+                let inner = try quoteDisplaySegments(lines).map { try inlineHTML($0, footnoteNumbers: numbers, budget: budget) }
+                    .joined(separator: "<br>\n")
                 return "<blockquote>\(inner)</blockquote>"
             case .list(let list):
                 let ordered = list.ordered, start = list.items.first?.number ?? 1, items = list.items
@@ -434,7 +473,9 @@ public enum DocumentRenderer {
     /// in place) and the footnote definitions (`[^id]: text`, with indented
     /// continuation lines folded in), in definition order.
     private static func extractFootnotes(_ markdown: String) -> (body: String, notes: [(id: String, text: String)]) {
-        let lines = MarkdownBlockParser.normalizedLineEndings(markdown).components(separatedBy: "\n")
+        let normalized = MarkdownBlockParser.normalizedLineEndings(markdown)
+        let lines = normalized.components(separatedBy: "\n")
+        var displayMath = MarkdownBlockParser.DisplayMathBlocks(normalized)
         var bodyLines: [String] = []
         var notes: [(id: String, text: String)] = []
         var i = 0
@@ -463,6 +504,11 @@ public enum DocumentRenderer {
                 fenceList = inFence ? lists.last : nil
                 bodyLines.append(lines[i])
                 i += 1
+                continue
+            }
+            if !inFence, let end = displayMath.end(startingAt: i, lines: lines) {
+                bodyLines.append(contentsOf: lines[i..<end])
+                i = end
                 continue
             }
             // Allow up to 3 leading spaces before a definition (Markdown block
@@ -582,7 +628,7 @@ public enum DocumentRenderer {
                 case .code, .rule: continue        // code blocks never render footnote refs
                 case .heading(_, let text): try scan(text)
                 case .paragraph(let text): try scan(text)
-                case .blockquote(let lines): try lines.forEach(scan)
+                case .blockquote(let lines): try quoteDisplaySegments(lines).forEach(scan)
                 case .list(let list):
                     let items = list.items
                     if depth < maxListNesting { try items.forEach { try scanBlocks(parseBlocks(listItemText($0)), depth: depth + 1) } }
@@ -826,18 +872,25 @@ public enum DocumentRenderer {
 
     private struct InlineLink { let label: String; let url: String; let isImage: Bool; var imageSource: String? = nil }
 
-    /// Replaces inline code spans with placeholders so the link/emphasis passes
-    /// don't rewrite Markdown metacharacters inside code.
-    private static func extractCodeSpans(_ text: String) -> (text: String, spans: [String]) {
-        var spans: [String] = []
+    private struct ProtectedSpan {
+        let text: String
+        let isCode: Bool
+    }
+
+    /// Protects inline code and TeX from Markdown escape and emphasis passes.
+    private static func extractCodeSpans(_ text: String) -> (text: String, spans: [ProtectedSpan]) {
+        var spans: [ProtectedSpan] = []
+        func placeholder(for literal: String, isCode: Bool) -> String {
+            spans.append(ProtectedSpan(text: literal, isCode: isCode))
+            return "\(codeOpen)\(spans.count - 1)\(codeClose)"
+        }
         let result = MarkdownTableCell.mapCodeSpans(protectInlineSentinels(text), keepDelimiters: false, code: { raw in
             var content = raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
             if content.hasPrefix(" "), content.hasSuffix(" "), content.contains(where: { $0 != " " }) {
                 content = String(content.dropFirst().dropLast())
             }
-            spans.append(content)
-            return "\(codeOpen)\(spans.count - 1)\(codeClose)"
-        }, plain: { $0 })
+            return placeholder(for: content, isCode: true)
+        }, math: { placeholder(for: $0, isCode: false) }, plain: { $0 })
         return (result, spans)
     }
 
@@ -862,7 +915,7 @@ public enum DocumentRenderer {
             }
         }
         afterImages += source.substring(from: offset)
-        let autolink = #"|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^<> \t\r\n]+|[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9.-]+)>"#
+        let autolink = "|" + MarkdownAutolink.pattern
         let pattern = #"(!)?\[([^\]]*)\]\((?:<([^>]+)>|([^)]+))\)"# + (includeAutolinks ? autolink : "")
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return (text, []) }
         let ns = afterImages as NSString
@@ -903,7 +956,8 @@ public enum DocumentRenderer {
         }
     }
 
-    private static func inlineHTML(_ text: String, footnoteNumbers: [String: Int] = [:], budget: HTMLBudget) throws -> String {
+    private static func inlineHTML(_ text: String, footnoteNumbers: [String: Int] = [:],
+                                   breakParagraphLines: Bool = false, budget: HTMLBudget) throws -> String {
         _ = try inlineSentinelByteCount(text, maximumBytes: budget.remaining)
         let (afterCode, spans) = extractCodeSpans(text)
         let protected = try boundedProtectEscapes(afterCode, maximumBytes: budget.remaining)
@@ -951,14 +1005,25 @@ public enum DocumentRenderer {
         result = try boundedInlineTokenReplacements(result, open: linkOpen, close: linkClose, replacements: linkTags, maximumBytes: budget.remaining)
         result = try boundedHTMLWhitespaceReferences(result, maximumBytes: budget.remaining)
         result = restoreEscapes(result, html: true)
-        var codeTags: [String] = [], codeBytes = 0
+        if breakParagraphLines { result = result.replacingOccurrences(of: "\n", with: "<br>\n") }
+        var literalHTML: [String] = [], literalBytes = 0
         for span in spans {
-            guard budget.remaining - codeBytes >= 13 else { throw PicoDocsError.fileCorrupted }
-            let escaped = try boundedEscapeHTML(span, maximumBytes: budget.remaining - codeBytes - 13)
-            let tag = "<code>\(escaped)</code>"
-            codeBytes += tag.utf8.count; codeTags.append(tag)
+            let opening: String, closing: String
+            if span.isCode {
+                opening = "<code>"; closing = "</code>"
+            } else if budget.projectInlineMarkup != nil {
+                opening = "<span \(ocrTeXAttribute)>"; closing = "</span>"
+            } else {
+                opening = ""; closing = ""
+            }
+            let remaining = budget.remaining - literalBytes - opening.utf8.count - closing.utf8.count
+            guard remaining >= 0 else { throw PicoDocsError.fileCorrupted }
+            let escaped = try boundedEscapeHTML(span.text, maximumBytes: remaining)
+            let fragment = opening + escaped + closing
+            literalBytes += fragment.utf8.count
+            literalHTML.append(fragment)
         }
-        result = try boundedInlineTokenReplacements(result, open: codeOpen, close: codeClose, replacements: codeTags, maximumBytes: budget.remaining)
+        result = try boundedInlineTokenReplacements(result, open: codeOpen, close: codeClose, replacements: literalHTML, maximumBytes: budget.remaining)
         guard result.utf8.count <= budget.remaining else { throw PicoDocsError.fileCorrupted }
         budget.remaining -= result.utf8.count
         return restoreInlineSentinels(result)
@@ -1076,7 +1141,7 @@ public enum DocumentRenderer {
         result = (try? boundedInlineTokenReplacements(result, open: linkOpen, close: linkClose, replacements: links.map { applyEmphasisStrip($0.label) }, maximumBytes: Int.max)) ?? result
         result = restoreWhitespaceReferences(result, html: false)
         result = restoreEscapes(result, html: false)
-        result = (try? boundedInlineTokenReplacements(result, open: codeOpen, close: codeClose, replacements: spans, maximumBytes: Int.max)) ?? result
+        result = (try? boundedInlineTokenReplacements(result, open: codeOpen, close: codeClose, replacements: spans.map(\.text), maximumBytes: Int.max)) ?? result
         return restoreInlineSentinels(result)
     }
 
@@ -1174,7 +1239,7 @@ public enum DocumentRenderer {
         return output + ns.substring(from: offset)
     }
 
-    private static let escapableMarkdownScalars = Set(#"\`*_{}[]<>()#+-.!|&~"#.unicodeScalars)
+    private static let escapableMarkdownScalars = Set(#"\`*_{}[]<>()#+-.!|&~$"#.unicodeScalars)
 
     static func boundedProtectEscapes(_ text: String, maximumBytes: Int = 64 * 1024 * 1024) throws -> String {
         let scalars = text.unicodeScalars

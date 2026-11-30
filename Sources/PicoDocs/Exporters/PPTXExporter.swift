@@ -357,7 +357,18 @@ public struct PPTXExporter: DocumentExporter {
             case .code(let code):
                 for line in code.components(separatedBy: "\n") { try Task.checkCancellation(); lines.append(Paragraph(text: line, inlines: [.code(line)])) }
             case .blockquote(let quoteLines):
-                for line in quoteLines { lines.append(try Paragraph(markdown: line)) }
+                for segment in DocumentRenderer.quoteDisplaySegments(quoteLines) {
+                    if segment.contains("\n") {
+                        // A grouped equation is literal, but quoted lines remain
+                        // separate PowerPoint paragraphs as before.
+                        for line in segment.components(separatedBy: "\n") {
+                            try Task.checkCancellation()
+                            lines.append(Paragraph(text: line, inlines: [.code(line)]))
+                        }
+                    } else {
+                        lines.append(try Paragraph(markdown: segment))
+                    }
+                }
             case .table(let rows):
                 for row in rows {
                     try Task.checkCancellation()
