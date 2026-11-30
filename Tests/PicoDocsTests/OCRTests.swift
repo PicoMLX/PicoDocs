@@ -164,6 +164,40 @@ struct OCRTests {
         #expect(imageOnly.text.isEmpty)
     }
 
+    @Test func structuredOCRPreservesLiteralMarkupAndAutolinks() throws {
+        let source = #"""
+        Use `<account>`, \<b\>, and <account> as literal text.
+        See <https://docs.example/account> or <help@docs.example>.
+        [Angle destination](<https://docs.example/search?q=a&b>)
+
+        ```html
+        <script>literalExample()</script>
+        <account>
+        ```
+
+        <script type="text/javascript">
+        removeThisScript()
+
+        Also remove this line.
+        </script>
+        <b>Keep this text.</b>
+        ![missing](https://media.example/private.png)
+        """#
+        var projection = OCRMarkdown()
+        let projected = try projection.project(OCRResult(text: "", markdown: source))
+        let result = ConverterResult(sections: [.init(markdown: projected.text)])
+        let html = try DocumentRenderer.render(result, to: .html)
+        #expect(html.contains("Use <code>&lt;account&gt;</code>, &lt;b&gt;, and &lt;account&gt; as literal text."))
+        #expect(html.contains("&lt;script&gt;literalExample()&lt;/script&gt;"))
+        #expect(html.contains("<a href=\"https://docs.example/account\">https://docs.example/account</a>"))
+        #expect(html.contains("<a href=\"mailto:help@docs.example\">help@docs.example</a>"))
+        #expect(html.contains("<a href=\"https://docs.example/search?q=a&amp;b\">Angle destination</a>"))
+        #expect(html.contains("Keep this text."))
+        for removed in ["<script", "removeThisScript", "Also remove this line", "<img", "media.example"] {
+            #expect(!html.contains(removed))
+        }
+    }
+
     @Test func imageUsesInjectedOCRService() async throws {
         let png = Self.pngData(Self.makeTextImage("Source bitmap text"))
         let registry = DocumentConverterRegistry().registering(ImageOCRConverter(ocr: StubOCR()))

@@ -15,15 +15,15 @@ struct OCRMarkdown {
         let sourceText = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sourceText.isEmpty else { return ("", true) }
 
-        let text = try Self.stripRawHTML(sourceText)
-        let html = try DocumentRenderer.render(ConverterResult(sections: [.init(markdown: text)]), to: .html)
+        let input = ConverterResult(sections: [.init(markdown: sourceText)])
+        let html = try DocumentRenderer.renderHTML(input, projectInlineMarkup: Self.projectInlineMarkup)
         try Task.checkCancellation()
         let document = try SwiftSoup.parse(html)
         guard let body = document.body() else { return ("", true) }
 
         // OCR supplies no image bytes. No reference may reach a downstream
         // Markdown viewer that could resolve or fetch it.
-        _ = try body.select("img").remove()
+        _ = try body.select((Self.discardedTags + ["img"]).joined(separator: ", ")).remove()
         for link in try body.select("a[href]") {
             let href = try Parser.unescapeEntities(link.attr("href"), true)
             if !DocumentRenderer.isSafeURL(href, isImage: false) { _ = try link.removeAttr("href") }
@@ -33,11 +33,58 @@ struct OCRMarkdown {
         return (markdown, true)
     }
 
-    private static func stripRawHTML(_ text: String) throws -> String {
-        guard text.contains("<") else { return text }
-        let fragment = try SwiftSoup.parseBodyFragment(text)
-        _ = try fragment.select("script, style, iframe, object, embed, template, noscript, svg").remove()
-        return try fragment.body()?.text(trimAndNormaliseWhitespace: false) ?? ""
+    private static let discardedTags = ["script", "style", "iframe", "object", "embed", "template", "noscript", "svg"]
+    private static let rawMarkup = try! NSRegularExpression(
+        pattern: #"<!--|-->|<(/?)([A-Za-z][A-Za-z0-9:-]*)(?=[\s/>])(?:[^<>"']|"[^"<]*"|'[^'<]*')*>"#
+    )
+
+    /// The renderer has already protected Markdown code, escapes, and links.
+    /// Keep only inert tag delimiters for the DOM pass to discard entire elements.
+    private static func projectInlineMarkup(_ text: String, maximumBytes: Int) throws -> String {
+        guard text.contains("<") || text.contains("-->") else {
+            return try DocumentRenderer.boundedEscapeHTML(text, maximumBytes: maximumBytes)
+        }
+        let source = text as NSString
+        var output = ""
+        var offset = 0
+        var remaining = maximumBytes
+        var failure: Error?
+
+        func append(_ value: String, escaped: Bool) throws {
+            let fragment = escaped ? try DocumentRenderer.boundedEscapeHTML(value, maximumBytes: remaining) : value
+            let bytes = fragment.utf8.count
+            guard bytes <= remaining else { throw PicoDocsError.fileCorrupted }
+            remaining -= bytes
+            output += fragment
+        }
+
+        rawMarkup.enumerateMatches(in: text, range: NSRange(location: 0, length: source.length)) { match, _, stop in
+            guard let match else { return }
+            let nameRange = match.range(at: 2)
+            let token = source.substring(with: match.range)
+            var delimiters = token
+            if nameRange.location != NSNotFound {
+                let name = source.substring(with: nameRange).lowercased()
+                let slash = source.substring(with: match.range(at: 1))
+                let discard = discardedTags.contains(name)
+                let bareTag = match.range.length == 2 + nameRange.length + slash.utf16.count
+                // Unknown bare angle placeholders such as <account> are text.
+                if bareTag && !discard && !Tag.isKnownTag(name) { return }
+                delimiters = discard && !token.hasSuffix("/>") ? "<\(slash)\(name)>" : ""
+            }
+            do {
+                try Task.checkCancellation()
+                try append(source.substring(with: NSRange(location: offset, length: match.range.location - offset)), escaped: true)
+                try append(delimiters, escaped: false)
+                offset = NSMaxRange(match.range)
+            } catch {
+                failure = error
+                stop.pointee = true
+            }
+        }
+        if let failure { throw failure }
+        try append(source.substring(from: offset), escaped: true)
+        return output
     }
 }
 #endif

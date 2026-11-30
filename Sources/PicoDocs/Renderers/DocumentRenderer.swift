@@ -231,12 +231,14 @@ public enum DocumentRenderer {
 
     // MARK: - HTML
 
-    private static func renderHTML(_ result: ConverterResult) throws -> String {
+    /// The optional projection is used only for HTML that will be parsed and
+    /// sanitized internally. It receives prose with code and links set aside.
+    static func renderHTML(_ result: ConverterResult, projectInlineMarkup: ((String, Int) throws -> String)? = nil) throws -> String {
         try preflightRenderInput(result)
         let (bodyMarkdown, notes) = extractFootnotes(try renderMarkdown(result))
         let parsed = parseBlocks(bodyMarkdown)
         let numbers = try footnoteNumbers(blocks: parsed, notes: notes, maximumProtectedBytes: 64 * 1024 * 1024)
-        let budget = HTMLBudget()
+        let budget = HTMLBudget(projectInlineMarkup: projectInlineMarkup)
         let blocks = try htmlBlocks(parsed, footnoteNumbers: numbers, budget: budget)
         var bodyHTML = blocks.joined(separator: "\n")
         let footnotes = try footnotesHTML(notes: notes, numbers: numbers, budget: budget)
@@ -842,7 +844,7 @@ public enum DocumentRenderer {
     /// (or alt text) containing emphasis characters isn't rewritten inside the
     /// generated attribute. Handles CommonMark angle-bracket destinations
     /// `(<url with spaces (and parens)>)` that WordConverter emits.
-    private static func extractLinks(_ text: String) -> (text: String, links: [InlineLink]) {
+    private static func extractLinks(_ text: String, includeAutolinks: Bool = false) -> (text: String, links: [InlineLink]) {
         var links: [InlineLink] = []
         let destination = #"\((?:<([^>]+)>|([^)]+))\)"#
         let linkedImagePattern = #"\[!\[([^\]]*)\]"# + destination + #"\]"# + destination
@@ -859,18 +861,25 @@ public enum DocumentRenderer {
             }
         }
         afterImages += source.substring(from: offset)
-        let pattern = "(!)?\\[([^\\]]*)\\]\\((?:<([^>]+)>|([^)]+))\\)"
+        let autolink = #"|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^<> \t\r\n]+|[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9.-]+)>"#
+        let pattern = #"(!)?\[([^\]]*)\]\((?:<([^>]+)>|([^)]+))\)"# + (includeAutolinks ? autolink : "")
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return (text, []) }
         let ns = afterImages as NSString
         var result = ""
         var last = 0
         for match in regex.matches(in: afterImages, range: NSRange(location: 0, length: ns.length)) {
             result += ns.substring(with: NSRange(location: last, length: match.range.location - last))
-            let isImage = match.range(at: 1).location != NSNotFound
-            let label = nsSubstring(ns, match.range(at: 2))
-            let url = match.range(at: 3).location != NSNotFound ? nsSubstring(ns, match.range(at: 3)) : nsSubstring(ns, match.range(at: 4))
             result += "\(linkOpen)\(links.count)\(linkClose)"
-            links.append(InlineLink(label: label, url: url, isImage: isImage))
+            if includeAutolinks, match.range(at: 5).location != NSNotFound {
+                let address = nsSubstring(ns, match.range(at: 5))
+                let url = address.contains(":") ? address : "mailto:" + address
+                links.append(InlineLink(label: address, url: url, isImage: false))
+            } else {
+                let isImage = match.range(at: 1).location != NSNotFound
+                let label = nsSubstring(ns, match.range(at: 2))
+                let url = match.range(at: 3).location != NSNotFound ? nsSubstring(ns, match.range(at: 3)) : nsSubstring(ns, match.range(at: 4))
+                links.append(InlineLink(label: label, url: url, isImage: isImage))
+            }
             last = match.range.location + match.range.length
         }
         result += ns.substring(with: NSRange(location: last, length: ns.length - last))
@@ -884,14 +893,23 @@ public enum DocumentRenderer {
     /// Converts inline Markdown to HTML. Code spans and links/images are pulled
     /// out first (so their contents/URLs aren't touched by escaping or emphasis),
     /// the remaining text is HTML-escaped and emphasized, then they're restored.
-    private final class HTMLBudget { var remaining = 64 * 1024 * 1024 }
+    private final class HTMLBudget {
+        var remaining = 64 * 1024 * 1024
+        let projectInlineMarkup: ((String, Int) throws -> String)?
+
+        init(projectInlineMarkup: ((String, Int) throws -> String)?) {
+            self.projectInlineMarkup = projectInlineMarkup
+        }
+    }
 
     private static func inlineHTML(_ text: String, footnoteNumbers: [String: Int] = [:], budget: HTMLBudget) throws -> String {
         _ = try inlineSentinelByteCount(text, maximumBytes: budget.remaining)
         let (afterCode, spans) = extractCodeSpans(text)
         let protected = try boundedProtectEscapes(afterCode, maximumBytes: budget.remaining)
-        let (afterLinks, links) = extractLinks(protected)
-        var result = applyEmphasisHTML(try boundedEscapeHTML(afterLinks, maximumBytes: budget.remaining))
+        let (afterLinks, links) = extractLinks(protected, includeAutolinks: budget.projectInlineMarkup != nil)
+        let escaped = try budget.projectInlineMarkup?(afterLinks, budget.remaining)
+            ?? boundedEscapeHTML(afterLinks, maximumBytes: budget.remaining)
+        var result = applyEmphasisHTML(escaped)
         // Footnote references: `[^id]` -> a superscript link. Done here, where code
         // spans are already placeholders, so markers inside code are not touched
         // (code blocks never reach inlineHTML). The id is HTML-escaped for attribute
