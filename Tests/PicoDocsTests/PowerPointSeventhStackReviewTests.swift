@@ -62,8 +62,10 @@ struct PowerPointSeventhStackReviewTests {
     @Test func tildeFenceOpenersRemainLiteralSlideText() async throws {
         for text in ["~~~", "~~~~swift"] {
             let result = try await PowerPointConverter().convert(B.deck(slides: [.init(file: "s.xml", shapes: B.titleShape("Slide") + N.text(text) + N.text("Following"))]), info: StreamInfo(detectedFormat: .pptx))
+            #if canImport(Darwin)
             let parsed = try AttributedString(markdown: result.markdown())
             #expect(String(parsed.characters).contains(text))
+            #endif
             #expect(result.markdown().contains("\\" + text))
         }
     }
@@ -73,7 +75,9 @@ struct PowerPointSeventhStackReviewTests {
             let runs = ["A", "B"].map { "<a:r><a:rPr " + attributes + "/><a:t>" + $0 + "</a:t></a:r>" }.joined()
             let result = try await PowerPointConverter().convert(B.deck(slides: [.init(file: "s.xml", shapes: B.shape(placeholder: nil, paragraphs: ["<a:p>" + runs + "</a:p>"]))]), info: StreamInfo(detectedFormat: .pptx))
             #expect(result.markdown() == marker + "AB" + marker)
+            #if canImport(Darwin)
             #expect(String(try AttributedString(markdown: result.markdown()).characters) == "AB")
+            #endif
         }
     }
 }

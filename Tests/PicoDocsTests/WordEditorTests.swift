@@ -10,6 +10,9 @@
 //
 
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 import Testing
 import ZIPFoundation
 @testable import PicoDocs

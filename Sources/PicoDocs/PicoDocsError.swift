@@ -7,6 +7,16 @@
 
 import Foundation
 
+#if !canImport(Darwin)
+private extension String {
+    // Swift corelibs Foundation lacks the localized initializer. Retain the
+    // source message and any interpolated values on non-Apple hosts.
+    init(localized message: String, bundle _: Bundle) {
+        self = message
+    }
+}
+#endif
+
 // Hashable is declared because the edit cases carry associated values, which
 // would otherwise drop the conformance the plain cases got automatically.
 public enum PicoDocsError: Error, Hashable {

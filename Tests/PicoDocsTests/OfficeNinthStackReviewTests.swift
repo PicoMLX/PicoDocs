@@ -17,8 +17,10 @@ struct OfficeNinthStackReviewTests {
     func titleLikeDestinationsRetainCommonMarkPrecedence(_ destination: String) throws {
         let markdown = "[foo]( " + destination + ")"
         #expect(MarkdownInlineParser.parse(markdown) == [.link(label: [.text("foo")], destination: destination)])
+        #if canImport(Darwin)
         let independent = try AttributedString(markdown: markdown)
         #expect(independent.runs.first?.link?.relativeString.removingPercentEncoding == destination)
+        #endif
         for format in [ExportableFileType.docx, .pptx] {
             let data = try PicoDocsEngine.write(markdown: markdown, to: format)
             let archive = try #require(Archive(data: data, accessMode: .read))

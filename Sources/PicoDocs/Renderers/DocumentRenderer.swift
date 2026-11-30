@@ -121,6 +121,7 @@ public enum DocumentRenderer {
         var text = section.markdown.replacingOccurrences(of: "\u{E008}", with: "\u{E008}\u{E008}").replacingOccurrences(of: "\u{E009}", with: "\u{E009}\u{E009}")
         if section.metadata["preservedWhitespace"] == "1" {
             let source = text as NSString
+            let maximumBytes = remaining
             var offset = 0, output = "", exceeded = false
             whitespaceReference.enumerateMatches(in: text, range: NSRange(location: 0, length: source.length)) { match, _, stop in
                 guard let match, let value = UInt32(source.substring(with: match.range(at: 1))),
@@ -130,7 +131,7 @@ public enum DocumentRenderer {
                 guard slashes.isMultiple(of: 2) else { return }
                 let token = "\u{E008}\(value)\u{E009}"
                 let growth = token.utf8.count - source.substring(with: match.range).utf8.count
-                guard growth <= remaining - bytes else { exceeded = true; stop.pointee = true; return }
+                guard growth <= maximumBytes - bytes else { exceeded = true; stop.pointee = true; return }
                 bytes += growth
                 output += source.substring(with: NSRange(location: offset, length: match.range.location - offset)) + token
                 offset = NSMaxRange(match.range)
