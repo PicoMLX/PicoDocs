@@ -36,6 +36,7 @@ import Foundation
 
 enum IWATable {
 
+    private static let tableInfoType: UInt64 = 6000
     private static let tileType: UInt64 = 6002
     private static let dataListType: UInt64 = 6005
     private static let stringListType: UInt64 = 8       // DataList.list_type for strings
@@ -151,7 +152,8 @@ enum IWATable {
                 guard visited.insert(id).inserted else { continue }
                 if tiles.contains(id), foundIDs.insert(id).inserted { found.append(id) }
                 guard let object = objects[id] else { continue }
-                let ordered = orderedDrawables(object, objectBudget: work) ?? object.references
+                let ordered = orderedDrawables(object, objectBudget: work)
+                    ?? numbersTableReferences(object, objects: objects, tiles: tiles, objectBudget: work)
                 for id in ordered.reversed() {
                     guard work.reserveVisit() else { return [] }
                     if !blocked.contains(id) { pending.append(id) }
@@ -176,6 +178,22 @@ enum IWATable {
             }
         }
         return work.active ? found : []
+    }
+
+    /// Some Numbers writers omit envelope references but retain the table links
+    /// in the messages. Follow those links only when the envelope has none.
+    private static func numbersTableReferences(_ object: IWAArchive.Object, objects: [UInt64: IWAArchive.Object],
+                                               tiles: Set<UInt64>, objectBudget: IWAObjectBudget) -> [UInt64] {
+        guard object.references.isEmpty else { return object.references }
+        if object.type == tableInfoType,
+           let modelID = reference(field: 2, in: object.payload, objectBudget: objectBudget),
+           let model = objects[modelID], tableModelTypes.contains(model.type) {
+            return [modelID]
+        }
+        if tableModelTypes.contains(object.type) {
+            return tableTiles(object, available: tiles, objectBudget: objectBudget).map(\.id)
+        }
+        return []
     }
 
     private static func orderedDrawables(_ object: IWAArchive.Object, objectBudget: IWAObjectBudget) -> [UInt64]? {
@@ -1094,12 +1112,16 @@ enum IWATable {
             let positions = tableTiles(object, available: tileIDs, objectBudget: copies)
             guard let first = positions.first, byTile[first.id] == nil else { continue }
             let rich = object.references.lazy.compactMap { richMaps[$0] }.first ?? [:]
-            let inline = object.references.lazy.compactMap { inlineMaps[$0] }.first ?? [:]
-            let formats = formatListID(object, objectBudget: copies).flatMap { formatMaps[$0] } ?? [:]
+            var inline = object.references.lazy.compactMap { inlineMaps[$0] }.first
+            if inline == nil, !inlineMaps.isEmpty,
+               let id = dataStoreReference(field: 4, in: object, objectBudget: copies) {
+                inline = inlineMaps[id]
+            }
+            let formats = dataStoreReference(field: 22, in: object, objectBudget: copies).flatMap { formatMaps[$0] } ?? [:]
             var grid: [[String?]] = []
             for position in positions {
                 guard copies.active, output.active, let tile = objects[position.id] else { continue }
-                mergeTile(tile, rowOffset: position.offset ?? grid.count, rich: rich, inline: inline, formats: formats,
+                mergeTile(tile, rowOffset: position.offset ?? grid.count, rich: rich, inline: inline ?? [:], formats: formats,
                           grid: &grid, budget: output, objectBudget: copies, preserveCellWhitespace: preserveCellWhitespace)
             }
             if let markdown = render(grid: grid, budget: output) { byTile[first.id] = markdown }
@@ -1147,15 +1169,24 @@ enum IWATable {
         return result
     }
 
-    /// Cells in the current storage buffers key their formats into the list at
-    /// data store (model field 4) field 22.
-    private static func formatListID(_ model: IWAArchive.Object, objectBudget: IWAObjectBudget) -> UInt64? {
-        var modelReader = ProtobufReader(model.payload, objectBudget: objectBudget)
-        while let field = modelReader.next() {
-            guard field.number == 4, case .length(let store) = field.value else { continue }
-            var storeReader = ProtobufReader(store, objectBudget: objectBudget)
-            while let field = storeReader.next() {
-                if field.number == 22, case .length(let reference) = field.value { return referencedID(in: reference, objectBudget: objectBudget) }
+    /// DataStore (model field 4) references the inline string table at field 4
+    /// and the modern number-format table at field 22.
+    private static func dataStoreReference(field number: Int, in model: IWAArchive.Object, objectBudget: IWAObjectBudget) -> UInt64? {
+        var reader = ProtobufReader(model.payload, objectBudget: objectBudget)
+        while let field = reader.next() {
+            if field.number == 4, case .length(let store) = field.value,
+               let id = reference(field: number, in: store, objectBudget: objectBudget) {
+                return id
+            }
+        }
+        return nil
+    }
+
+    private static func reference(field number: Int, in payload: [UInt8], objectBudget: IWAObjectBudget) -> UInt64? {
+        var reader = ProtobufReader(payload, objectBudget: objectBudget)
+        while let field = reader.next() {
+            if field.number == number, case .length(let bytes) = field.value {
+                return referencedID(in: bytes, objectBudget: objectBudget)
             }
         }
         return nil
