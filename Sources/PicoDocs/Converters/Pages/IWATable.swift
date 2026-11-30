@@ -1581,16 +1581,11 @@ enum IWATable {
     /// the rare large-coefficient encoding (combination field 0b11) or out-of-bounds.
     /// A supported `format` presents the same digits.
     private static func decimalString(in buffer: [UInt8], at offset: Int, format: NumberFormat? = nil) -> String {
-        guard offset >= 0, offset + 16 <= buffer.count else { return "" }
-        let high = buffer[offset + 15]
-        guard (high >> 5) & 0x3 != 0x3 else { return "" }     // large-coefficient form
-        let exponent = ((Int(high & 0x7F) << 7) | Int(buffer[offset + 14] >> 1)) - 6176
-        // Coefficient is the low 113 bits: bytes 0-13 (112 bits) + bit 112.
-        var coefficient = Array(buffer[offset ..< offset + 14])
-        coefficient.append(buffer[offset + 14] & 1)
-        let digits = decimalDigits(coefficient)
-        if let format, let shown = format.display(negative: high & 0x80 != 0, digits: digits, exponent: exponent) { return shown }
-        return formatDecimal(negative: high & 0x80 != 0, digits: digits, exponent: exponent)
+        guard let parts = NumbersDecimal128.components(in: buffer, at: offset) else { return "" }
+        if let format, let shown = format.display(negative: parts.negative, digits: parts.digits, exponent: parts.exponent) {
+            return shown
+        }
+        return formatDecimal(negative: parts.negative, digits: parts.digits, exponent: parts.exponent)
     }
 
     /// Formats `digits × 10^exponent` (`digits` from `decimalDigits`): a plain
@@ -1628,23 +1623,6 @@ enum IWATable {
             result = fractionPart.isEmpty ? integerPart : integerPart + "." + fractionPart
         }
         return sign + result
-    }
-
-    /// Decimal string of a little-endian magnitude, via repeated division by 10.
-    /// Returns "0" when the magnitude is zero.
-    private static func decimalDigits(_ littleEndianMagnitude: [UInt8]) -> String {
-        var value = littleEndianMagnitude
-        var digits = ""
-        while value.contains(where: { $0 != 0 }) {
-            var remainder = 0
-            for i in stride(from: value.count - 1, through: 0, by: -1) {
-                let current = (remainder << 8) | Int(value[i])
-                value[i] = UInt8(current / 10)
-                remainder = current % 10
-            }
-            digits = String(remainder) + digits
-        }
-        return digits.isEmpty ? "0" : digits
     }
 
     /// Cell records store optional fields after the 12-byte header in flag-bit
