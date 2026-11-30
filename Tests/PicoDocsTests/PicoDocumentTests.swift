@@ -7,6 +7,9 @@
 
 import Foundation
 import Testing
+#if canImport(UniformTypeIdentifiers)
+import UniformTypeIdentifiers
+#endif
 @testable import PicoDocs
 
 @Suite("PicoDocument")
@@ -62,5 +65,44 @@ struct PicoDocumentTests {
         let names = folder.children?.map(\.filename).sorted()
         #expect(names == ["a.txt", "b.txt", "c.txt"])
         #expect(folder.children?.allSatisfy { $0.parent === folder } == true)
+    }
+
+    @Test("An extensionless CSV MIME hint survives direct conversion and document parsing")
+    func extensionlessCSVRetainsItsMIMEHint() async throws {
+        let data = Data("Name,Value\nCoffee,3".utf8)
+        let url = try #require(URL(string: "https://example.test/report"))
+
+        let direct = try await PicoDocsEngine.convert(data: data, mimeType: "text/csv; charset=utf-8", url: url)
+        #expect(direct.sections.first?.kind == .table)
+
+        // Mirror WebFetcher, which passes on the response's MIME-derived type.
+        let responseType = try #require(UTType(mimeType: "text/csv"))
+        #expect(responseType.preferredMIMEType == "text/csv")
+        let document = PicoDocument(url: url, utType: responseType)
+        document.originalContent = data
+        try await document.parse()
+        let markdown = try #require(document.exportedContent?.first)
+        #expect(markdown.contains("| Coffee | 3 |"))
+    }
+
+    @Test("Generic text MIME hints retain plaintext without hiding a CSV filename")
+    func genericTextMIMEHonorsSpecificExtensions() async throws {
+        let data = Data("Name,Value\nCoffee,3".utf8)
+        let raw = try await PicoDocsEngine.convert(data: data, mimeType: "text/plain")
+        #expect(raw.sections.first?.kind == .body)
+        #expect(raw.markdown() == "Name,Value\nCoffee,3")
+
+        let named = try await PicoDocsEngine.convert(data: data, filename: "report.csv", mimeType: "text/plain")
+        #expect(named.sections.first?.kind == .table)
+    }
+
+    @Test("Embedded HTML remains literal inside a source file", arguments: [
+        ("template.py", #"page = "<html><body>Hello</body></html>""#),
+        ("template.js", #"const page = "<html><body>Hello</body></html>";"#),
+        ("template.swift", #"let page = "<html><body>Hello</body></html>""#),
+    ])
+    func sourceFilesRetainLiteralMarkup(_ filename: String, source: String) async throws {
+        let result = try await PicoDocsEngine.convert(data: Data(source.utf8), filename: filename)
+        #expect(result.markdown() == source)
     }
 }

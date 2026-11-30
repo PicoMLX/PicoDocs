@@ -6,7 +6,6 @@
 //
 
 import Foundation
-import UniformTypeIdentifiers
 
 
 /// A factory struct that creates appropriate fetchers for different URL types.

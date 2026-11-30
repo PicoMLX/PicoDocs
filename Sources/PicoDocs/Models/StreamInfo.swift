@@ -8,7 +8,9 @@
 //
 
 import Foundation
+#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
+#endif
 
 /// A coarse classification of an input, resolved by `ContentTypeDetector`.
 public enum DetectedFormat: String, Sendable, Equatable, Codable, CaseIterable {

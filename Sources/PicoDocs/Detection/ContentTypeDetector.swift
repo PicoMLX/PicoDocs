@@ -25,7 +25,9 @@ import Foundation
 #if canImport(FoundationXML)
 import FoundationXML
 #endif
+#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
+#endif
 import ZIPFoundation
 
 public enum ContentTypeDetector {
@@ -344,6 +346,8 @@ public enum ContentTypeDetector {
             if ut.conforms(to: .commaSeparatedText) { return .csv }
             if ut.conforms(to: .json) { return .json }
         }
+        // The system MIME lookup can return a broader delimited-text type.
+        if baseMIME(info.mimeType) == "text/csv" { return .csv }
         switch info.fileExtension?.lowercased() {
         case "rtf": return .rtf
         case "html", "htm", "xhtml": return .html
@@ -352,6 +356,9 @@ public enum ContentTypeDetector {
         case "xml": return .xml
         case "md", "markdown", "txt", "text": return .plainText
         default: break
+        }
+        if let ext = info.fileExtension, UTType.sourceType(forFilenameExtension: ext) != nil {
+            return .plainText
         }
         if let ut = info.utType {
             if ut.conforms(to: .xml) { return .xml }

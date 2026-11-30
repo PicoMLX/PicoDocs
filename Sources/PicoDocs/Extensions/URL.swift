@@ -6,7 +6,9 @@
 //
 
 import Foundation
+#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
+#endif
 
 extension URL {
     
@@ -21,6 +23,7 @@ extension URL {
         }
     }
 
+    #if canImport(Darwin)
     /// Returns true if the file is remote, e.g. on iCloud drive, and needs to be downloaded first from the cloud before being opened
     var isStoredOniCloud: Bool {
         get async throws {
@@ -35,5 +38,6 @@ extension URL {
             
             return resourceValues.ubiquitousItemDownloadingStatus == .notDownloaded
         }
-    }    
+    }
+    #endif
 }
