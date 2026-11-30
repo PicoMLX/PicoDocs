@@ -398,8 +398,8 @@ struct ConverterTests {
         let data = Self.xlsx(sheetXML: sheet, sharedStringsXML: shared)
         let result = try await PicoDocsEngine.convert(data: data, filename: "shared.xlsx")
         let section = try #require(result.sections.first)
-        #expect(section.markdown.contains("| Plain | Plain | unresolved | 1 | 2 | Inline |"))
-        #expect(section.metadata["csv"] == #""Plain","Plain","unresolved","1","2","Inline""#)
+        #expect(section.markdown.contains("| Plain | Plain | unresolved | Rich | 2 | Inline |"))
+        #expect(section.metadata["csv"] == #""Plain","Plain","unresolved","Rich","2","Inline""#)
     }
 
     /// A minimal single-sheet XLSX package ("Sheet1") around `sheetXML`.
@@ -415,10 +415,13 @@ struct ConverterTests {
         <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">\
         <sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>
         """
+        let stringsRelationship = sharedStringsXML == nil ? "" :
+            #"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>"#
         let workbookRels = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\
         <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>\
+        \(stringsRelationship)\
         </Relationships>
         """
         var entries = [

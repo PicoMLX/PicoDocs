@@ -1379,6 +1379,11 @@ struct ExporterFollowupTests {
         var parts: [(name: String, data: [UInt8])] = []
         for entry in archive where entry.path != "xl/worksheets/sheet1.xml" {
             var data = Data(); _ = try archive.extract(entry) { data.append($0) }
+            if entry.path == "xl/_rels/workbook.xml.rels" {
+                let relationship = #"<Relationship Id="sharedStrings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>"#
+                let xml = String(decoding: data, as: UTF8.self)
+                data = Data(xml.replacingOccurrences(of: "</Relationships>", with: relationship + "</Relationships>").utf8)
+            }
             parts.append((entry.path, Array(data)))
         }
         let shared = "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><si><t>" + String(repeating: "x", count: 32_000) + "</t></si></sst>"
