@@ -98,6 +98,21 @@ struct ReadabilityExtractionTests {
         #expect(!md.contains("Privacy"))
         #expect(!md.contains("Home"))
     }
+
+    @Test("Keeps article media without admitting textless linked sibling images")
+    func keepsArticleMediaWithoutLinkedPromos() async throws {
+        let markdown = try await readerMarkdown("""
+        <html><body>
+        <p>This substantial article paragraph establishes the body as the reader-mode candidate.
+        It describes the subject and keeps enough natural-language text in the selected element
+        to make it possible to check which sibling elements survive pruning.</p>
+        <p><img src="/photo.jpg" alt="Editorial photo"></p>
+        <p><a href="/shop"><img src="/banner.jpg" alt="Linked advertisement"></a></p>
+        </body></html>
+        """)
+        #expect(markdown.contains("![Editorial photo](/photo.jpg)"))
+        #expect(!markdown.contains("/banner.jpg"))
+    }
 }
 
 @Suite("Readability compatibility")

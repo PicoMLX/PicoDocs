@@ -41,12 +41,20 @@ struct CorpusTests {
         #expect(markdown.contains("## Subchapter 2.1"))
     }
 
-    @Test("Readability keeps the article title and section headings")
-    func readabilityHeadings() async throws {
+    @Test("Readability keeps image-only paragraphs and figures in the article")
+    func readabilityMedia() async throws {
         let markdown = try await Self.markdown("readability/dev418.html")
         #expect(markdown.contains("# Readability Test"))
-        #expect(markdown.contains(#"## Single \<img\>"#))
-        #expect(markdown.contains(#"## Single \<figure\>"#))
+        let singleImage = try #require(markdown.range(of: #"## Single \<img\>"#))
+        let singleFigure = try #require(markdown.range(of: #"## Single \<figure\>"#))
+        let imageList = try #require(markdown.range(of: #"## \<ul\> List of \<img\>"#))
+        let image = "![An image](florian-giorgio-P1U7-ZgKeOM-unsplash.jpg)"
+        try #require(singleImage.upperBound <= singleFigure.lowerBound)
+        try #require(singleFigure.upperBound <= imageList.lowerBound)
+        #expect(markdown[singleImage.upperBound..<singleFigure.lowerBound].contains(image))
+        #expect(markdown[singleFigure.upperBound..<imageList.lowerBound].contains("Caption of the figure"))
+        #expect(markdown.components(separatedBy: image).count - 1 == 8)
+        #expect(markdown.components(separatedBy: "Caption of the figure").count - 1 == 4)
     }
 
     private static func markdown(_ path: String) async throws -> String {
