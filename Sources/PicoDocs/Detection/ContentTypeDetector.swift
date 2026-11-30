@@ -357,6 +357,9 @@ public enum ContentTypeDetector {
         case "md", "markdown", "txt", "text": return .plainText
         default: break
         }
+        if let ext = info.fileExtension, UTType.sourceType(forFilenameExtension: ext) != nil {
+            return .plainText
+        }
         if let ut = info.utType {
             if ut.conforms(to: .xml) { return .xml }
             if ut.conforms(to: .plainText) || ut.conforms(to: .text) { return .plainText }

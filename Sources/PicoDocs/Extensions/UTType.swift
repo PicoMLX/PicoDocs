@@ -37,6 +37,22 @@ public extension UTType {
     static let numbers = UTType(importedAs: "com.apple.iwork.numbers.numbers", conformingTo: .zip)
     static let numbersSingleFile = UTType(importedAs: "com.apple.iwork.numbers.sffnumbers", conformingTo: .zip)
 
+    /// Recognizes source files whose literal contents can resemble HTML.
+    internal static func sourceType(forFilenameExtension filenameExtension: String) -> UTType? {
+        switch filenameExtension.lowercased() {
+        case "py", "pyw": return .pythonScript
+        case "js", "mjs", "cjs": return .javaScript
+        case "php": return .phpScript
+        case "pl", "pm": return .perlScript
+        case "sh", "bash", "zsh": return .shellScript
+        case "m", "mm": return .objectiveCSource
+        case "s", "asm": return .assemblyLanguageSource
+        case "c", "h", "cc", "cpp", "cxx", "hpp", "swift", "java", "go", "rs", "rb", "lua":
+            return .sourceCode
+        default: return nil
+        }
+    }
+
     /// Array of all supported documents
     static let supportedDocumentTypes: [UTType] = {
         var types: [UTType] = [

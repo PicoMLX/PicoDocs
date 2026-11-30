@@ -1,6 +1,6 @@
 #if !canImport(UniformTypeIdentifiers)
 /// A format hint used on platforms without the system UTI registry.
-/// Filename lookups defer to PicoDocs' content detector. MIME lookups cover known document types.
+/// Source suffixes and known MIME types complement PicoDocs' content detector.
 public struct UTType: Hashable, Sendable {
     public let identifier: String
     private let ancestors: Set<String>
@@ -9,7 +9,10 @@ public struct UTType: Hashable, Sendable {
         self.init(identifier, parents: parent.map { [$0] } ?? [])
     }
 
-    public init?(filenameExtension _: String) { return nil }
+    public init?(filenameExtension: String) {
+        guard let sourceType = Self.sourceType(forFilenameExtension: filenameExtension) else { return nil }
+        self = sourceType
+    }
 
     public init?(mimeType: String) {
         let mime = mimeType.lowercased()
