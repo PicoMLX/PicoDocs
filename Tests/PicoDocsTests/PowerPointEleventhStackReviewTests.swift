@@ -93,10 +93,23 @@ struct PowerPointEleventhStackReviewTests {
         let archive = try Archive(data: data, accessMode: .read)
         let package = PowerPointPackage(archive: archive)
         #expect(ContentTypeDetector.sniffPresentationRoot(package, path: "moved.xml", maximumBytes: root.utf8.count))
+        #expect(ContentTypeDetector.sniffPresentationRoot(package, path: "moved.xml", maximumBytes: root.utf8.count + 4))
         #expect(!ContentTypeDetector.sniffPresentationRoot(package, path: "moved.xml", maximumBytes: root.utf8.count - 1))
         let entity = "<!DOCTYPE presentation [<!ENTITY text 'value'>]>" + root + "</p:presentation>"
         let unsafeArchive = try Archive(data: PagesConverterTests.makeZip([("moved.xml", Array(entity.utf8))]), accessMode: .read)
         #expect(!ContentTypeDetector.sniffPresentationRoot(PowerPointPackage(archive: unsafeArchive), path: "moved.xml"))
+    }
+
+
+    @Test func presentationSniffFindsTheRealDelimiterOfAWideRootTag() throws {
+        let root = "<?xml version='1.0' encoding='UTF-16'?><!-- document -->"
+            + "<p:presentation xmlns:p='http://purl.oclc.org/ooxml/presentationml/main' title='a > b'>"
+        let prefix = try #require(root.data(using: .utf16))
+        let document = try #require((root + "</p:presentation>").data(using: .utf16))
+        let archive = try Archive(data: PagesConverterTests.makeZip([("wide.xml", Array(document))]), accessMode: .read)
+        let package = PowerPointPackage(archive: archive)
+        #expect(ContentTypeDetector.sniffPresentationRoot(package, path: "wide.xml", maximumBytes: prefix.count))
+        #expect(!ContentTypeDetector.sniffPresentationRoot(package, path: "wide.xml", maximumBytes: prefix.count - 2))
     }
 
 }

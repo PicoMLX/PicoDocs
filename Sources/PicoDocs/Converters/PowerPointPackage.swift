@@ -188,7 +188,9 @@ final class PowerPointXML: NSObject, XMLParserDelegate {
 
     /// Inspect ASCII markup as encoded code units, without allocating attribute
     /// dictionaries or deleting NUL bytes from valid non-ASCII UTF-16 text.
-    static func lexicalPreflight(_ data: Data, maximumAttributesPerElement: Int = 256,
+    /// A routing prefix can stop at a complete root start tag.
+    static func lexicalPreflight(_ data: Data, stopsAfterRootStart: Bool = false,
+                                 maximumAttributesPerElement: Int = 256,
                                  maximumAttributeBytesPerElement: Int = 64 * 1024,
                                  maximumAttributeBytes: Int = 8 * 1024 * 1024) -> Bool {
         data.withUnsafeBytes { buffer in
@@ -259,8 +261,12 @@ final class PowerPointXML: NSObject, XMLParserDelegate {
                         if i % 4096 == 0, Task.isCancelled { return false }
                         i += 1
                     }
-                    if unit(i) == 62 { i += 1; break }
-                    if unit(i) == 47, unit(i + 1) == 62 { i += 2; break }
+                    let isSelfClosing = unit(i) == 47 && unit(i + 1) == 62
+                    if unit(i) == 62 || isSelfClosing {
+                        if stopsAfterRootStart { return !Task.isCancelled }
+                        i += isSelfClosing ? 2 : 1
+                        break
+                    }
                     guard i < count, attributes < maximumAttributesPerElement else { return false }
                     attributes += 1
                     while i < count, !space(unit(i)), unit(i) != 61 {
@@ -288,7 +294,7 @@ final class PowerPointXML: NSObject, XMLParserDelegate {
                     guard i < count else { return false }; i += 1
                 }
             }
-            return !Task.isCancelled
+            return !stopsAfterRootStart && !Task.isCancelled
         }
     }
 
