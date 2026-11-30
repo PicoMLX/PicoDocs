@@ -344,6 +344,29 @@ struct HTMLConversionTests {
         }
     }
 
+    @Test("Multiline display MathML stays opaque inside a blockquote")
+    func quotedDisplayMath() async throws {
+        let display = #"""
+        $$\{x\}% keep comment and its fake $$
+        |y|+\{z\}$$
+        """#
+        let html = """
+        <blockquote>
+        <p>Before <strong>the equation</strong></p>
+        <math display="block"><semantics><mi>visible</mi><annotation encoding="application/x-tex">\(display.dropFirst(2).dropLast(2))</annotation></semantics></math>
+        <p>After <em>the equation</em></p>
+        </blockquote>
+        """
+        let result = try await PicoDocsEngine.convert(data: Data(html.utf8), filename: "quote.html", enhanceReadability: false)
+        #expect(result.markdown().contains("> " + display.replacingOccurrences(of: "\n", with: "\n> ")))
+        let plaintext = try DocumentRenderer.render(result, to: .plaintext)
+        #expect(plaintext.contains(display))
+        let rendered = try DocumentRenderer.render(result, to: .html)
+        #expect(rendered.contains("<blockquote>Before <strong>the equation</strong><br>"))
+        #expect(rendered.contains(display))
+        #expect(rendered.contains("After <em>the equation</em></blockquote>"))
+    }
+
     @Test("TeX quotes and verbatim punctuation remain opaque", arguments: [true, false])
     func inlineTeXQuotesAndVerbatim(_ enhanceReadability: Bool) async throws {
         let quotes = #"\text{``yes''}+\{x\}"#

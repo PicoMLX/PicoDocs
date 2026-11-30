@@ -180,7 +180,7 @@ public enum DocumentRenderer {
             case .rule:
                 return "---"
             case .blockquote(let lines):
-                return lines.map { stripInline($0, footnoteNumbers: numbers) }.joined(separator: "\n")
+                return quoteDisplaySegments(lines).map { stripInline($0, footnoteNumbers: numbers) }.joined(separator: "\n")
             case .list(let list):
                 let items = list.items
                 return items.map { item in
@@ -236,6 +236,33 @@ public enum DocumentRenderer {
     }
 
     private static let maxListNesting = 16
+
+    /// Keep ordinary quoted lines separate while feeding each full display
+    /// equation to the inline renderer, including its original line endings.
+    private static func quoteDisplaySegments(_ lines: [String]) -> [String] {
+        guard lines.dropLast().contains(where: { $0.drop(while: { $0 == " " || $0 == "\t" }).hasPrefix("$$") }) else {
+            return lines
+        }
+        var display = MarkdownBlockParser.DisplayMathBlocks(lines.joined(separator: "\n"))
+        var fence: (character: Character, length: Int)?
+        var segments: [String] = []
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            if let opening = fence {
+                if MarkdownBlockParser.closesFence(line, opening: opening) { fence = nil }
+            } else if let opening = MarkdownBlockParser.fence(line.trimmingCharacters(in: .whitespaces)) {
+                fence = opening
+            } else if let end = display.end(startingAt: index, lines: lines) {
+                segments.append(lines[index..<end].joined(separator: "\n"))
+                index = end
+                continue
+            }
+            segments.append(line)
+            index += 1
+        }
+        return segments
+    }
 
     // MARK: - HTML
 
@@ -397,7 +424,8 @@ public enum DocumentRenderer {
             case .rule:
                 return "<hr>"
             case .blockquote(let lines):
-                let inner = try lines.map { try inlineHTML($0, footnoteNumbers: numbers, budget: budget) }.joined(separator: "<br>\n")
+                let inner = try quoteDisplaySegments(lines).map { try inlineHTML($0, footnoteNumbers: numbers, budget: budget) }
+                    .joined(separator: "<br>\n")
                 return "<blockquote>\(inner)</blockquote>"
             case .list(let list):
                 let ordered = list.ordered, start = list.items.first?.number ?? 1, items = list.items
@@ -600,7 +628,7 @@ public enum DocumentRenderer {
                 case .code, .rule: continue        // code blocks never render footnote refs
                 case .heading(_, let text): try scan(text)
                 case .paragraph(let text): try scan(text)
-                case .blockquote(let lines): try lines.forEach(scan)
+                case .blockquote(let lines): try quoteDisplaySegments(lines).forEach(scan)
                 case .list(let list):
                     let items = list.items
                     if depth < maxListNesting { try items.forEach { try scanBlocks(parseBlocks(listItemText($0)), depth: depth + 1) } }
@@ -887,7 +915,7 @@ public enum DocumentRenderer {
             }
         }
         afterImages += source.substring(from: offset)
-        let autolink = #"|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^<> \t\r\n]+|[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9.-]+)>"#
+        let autolink = "|" + MarkdownAutolink.pattern
         let pattern = #"(!)?\[([^\]]*)\]\((?:<([^>]+)>|([^)]+))\)"# + (includeAutolinks ? autolink : "")
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return (text, []) }
         let ns = afterImages as NSString

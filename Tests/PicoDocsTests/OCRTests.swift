@@ -176,6 +176,7 @@ struct OCRTests {
         let source = #"""
         Use `<account>`, \<b\>, and <account> as literal text.
         See <https://docs.example/account> or <help@docs.example>.
+        Compare $25 at <https://quotes.example/$usd$> or <quotes$desk$@docs.example> with $\{x\}$.
         [Angle destination](<https://docs.example/search?q=a&b>)
 
         ```html
@@ -199,6 +200,11 @@ struct OCRTests {
         #expect(html.contains("&lt;script&gt;literalExample()&lt;/script&gt;"))
         #expect(html.contains("<a href=\"https://docs.example/account\">https://docs.example/account</a>"))
         #expect(html.contains("<a href=\"mailto:help@docs.example\">help@docs.example</a>"))
+        #expect(html.contains("<a href=\"https://quotes.example/$usd$\">https://quotes.example/$usd$</a>"))
+        #expect(html.contains("<a href=\"mailto:quotes$desk$@docs.example\">quotes$desk$@docs.example</a>"))
+        #expect(html.contains("Compare $25 at <a "))
+        #expect(html.contains(#"with $\{x\}$."#))
+        #expect(!projected.text.contains("data-picodocs-tex"))
         #expect(html.contains("<a href=\"https://docs.example/search?q=a&amp;b\">Angle destination</a>"))
         #expect(html.contains("Keep this text."))
         for removed in ["<script", "removeThisScript", "Also remove this line", "<img", "media.example"] {

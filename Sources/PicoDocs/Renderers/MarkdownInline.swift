@@ -194,6 +194,13 @@ enum MarkdownInlineParser {
             if chars[scan] == "{", let end = lookahead.afterVisitedGroup(at: chars.stringIndex(scan)) {
                 nestedMathEnd = max(nestedMathEnd, end)
             }
+            if chars[scan] == "<" {
+                let start = chars.stringIndex(scan)
+                if let end = MarkdownAutolink.end(startingAt: start, in: scalars) {
+                    scan += text.distance(from: start, to: end)
+                    continue
+                }
+            }
             if chars[scan] == "%", let end = lookahead.afterVisitedDisplayComment(at: chars.stringIndex(scan)) {
                 displayCommentEnd = max(displayCommentEnd, end)
             }

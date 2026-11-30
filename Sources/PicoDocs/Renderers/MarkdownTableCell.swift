@@ -140,6 +140,11 @@ enum MarkdownTableCell {
                 if index < scalars.endIndex { index = scalars.index(after: index) }
                 continue
             }
+            if canContainMath, index >= destinationEnd, scalars[index] == "<",
+               let end = MarkdownAutolink.end(startingAt: index, in: scalars) {
+                index = end
+                continue
+            }
             if canContainMath, scalars[index] == "{", let end = lookahead.afterVisitedGroup(at: index) {
                 nestedMathEnd = max(nestedMathEnd, end)
             }
@@ -227,6 +232,10 @@ enum MarkdownTableCell {
                 argumentEnd = end
                 // Inside a link label, honor its actual closing bracket.
                 if !enclosingLabel { index = end; continue }
+            }
+            if scalar == "<", index >= argumentEnd, MarkdownAutolink.end(startingAt: index, in: scalars) != nil {
+                // A would-be equation cannot use a dollar inside a real link as its closer.
+                return nil
             }
             if scalar == "`", index >= argumentEnd { return nil }
             if index >= destinationEnd {
