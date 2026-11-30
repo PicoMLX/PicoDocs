@@ -551,7 +551,12 @@ enum ReadabilityScorer {
     /// article. Look for a marked article or a run of similarly structured
     /// prose sections before pruning the candidate's siblings.
     private static func expandedArticleScope(from initial: Element) -> ArticleExpansion? {
-        guard !isSemanticArticle(initial) else { return nil }
+        var semanticBoundary: Element? = initial
+        while let ancestor = semanticBoundary, !isSemanticArticle(ancestor) {
+            semanticBoundary = ancestor.parent()
+        }
+        guard semanticBoundary !== initial else { return nil }
+        let insideArticle = semanticBoundary != nil
         var branch = initial
         // Widen for substantial missing prose, without admitting a brief
         // neighboring module to an otherwise complete extraction.
@@ -559,17 +564,18 @@ enum ReadabilityScorer {
         for _ in 0..<8 {
             guard let parent = branch.parent(),
                   !["body", "html"].contains(parent.tagName().lowercased()) else { break }
-            let semantic = isSemanticArticle(parent)
+            let semantic = parent === semanticBoundary
             let signature = (attr(parent, "class") + " " + attr(parent, "id")).lowercased()
             let names = signature.split { !$0.isLetter && !$0.isNumber }
             let named = isNamedArticle(parent) && (names.contains("body") || names.contains("content"))
             if semantic || named {
-                if !containsMultipleArticles(parent), hasProse(in: [parent], excluding: initial, minimumLength: minimumGain) {
+                if !containsMultipleArticles(parent, insideArticle: insideArticle),
+                   hasProse(in: [parent], excluding: initial, minimumLength: minimumGain) {
                     return ArticleExpansion(root: parent, matchingPeers: nil)
                 }
             } else {
                 let peers = matchingProseSiblings(of: branch, in: parent)
-                if peers.count >= 2, !containsMultipleArticles(parent),
+                if peers.count >= 2, !containsMultipleArticles(parent, insideArticle: insideArticle),
                    hasProse(in: [branch] + peers, excluding: initial, minimumLength: minimumGain) {
                     return ArticleExpansion(root: parent, matchingPeers: Set(peers.map(ObjectIdentifier.init)))
                 }
@@ -593,9 +599,10 @@ enum ReadabilityScorer {
         }
     }
 
-    private static func containsMultipleArticles(_ root: Element) -> Bool {
+    private static func containsMultipleArticles(_ root: Element, insideArticle: Bool) -> Bool {
         let articles = (try? root.select("article, [role=article]"))?.array() ?? []
-        let enclosingCount = isSemanticArticle(root) ? 1 : 0
+        // A nonsemantic wrapper can still be inside the selected article.
+        let enclosingCount = insideArticle ? 1 : 0
         return enclosingCount + articles.lazy.filter { $0 !== root }.prefix(2).count > 1
     }
 

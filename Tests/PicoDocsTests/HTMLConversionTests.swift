@@ -704,6 +704,23 @@ struct ReadabilityExtractionTests {
         #expect(readable.textContent.contains("the workshop handbook"))
     }
 
+    @Test("A named recovery wrapper cannot admit an article nested inside the selected article")
+    func readabilityRecoveryExcludesNestedArticleInsideNamedWrapper() async throws {
+        let introduction = String(repeating: "This introduction describes the workshop, the venue, the tools, the schedule, the supplies, and the equipment visitors should bring. ", count: 10)
+            .trimmingCharacters(in: .whitespaces)
+        let contribution = String(repeating: "A separate reader's contribution explains how to clean antiques using supplies that may be found in hardware stores. ", count: 4)
+        let html = """
+        <article><div class="article-content">
+          <div><div><div><p>\(introduction)</p></div></div></div>
+          <article><p>\(contribution)</p></article>
+        </div></article>
+        """
+        #expect(try await readerMarkdown(html) == introduction)
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        #expect(readable.textContent == introduction)
+    }
+
     @Test("Recovery stays inside the selected semantic article", arguments: [
         ("article", "", 0),
         ("article", "", 1),
