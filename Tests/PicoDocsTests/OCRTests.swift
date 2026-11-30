@@ -99,12 +99,20 @@ struct OCRTests {
     }
 
     private struct StructuredOCR: OCRService {
-        let markdown: String
+        let markdown: @Sendable (CGImage) -> String
+
+        init(markdown: String) {
+            self.init(markdown: { _ in markdown })
+        }
+
+        init(markdown: @escaping @Sendable (CGImage) -> String) {
+            self.markdown = markdown
+        }
 
         func recognizeText(in image: CGImage, languages: [String]?) async throws -> String { "Plain text fallback" }
 
         func recognize(in image: CGImage, languages: [String]?) async throws -> OCRResult {
-            OCRResult(text: "Plain text fallback", markdown: markdown)
+            OCRResult(text: "Plain text fallback", markdown: markdown(image))
         }
     }
 
@@ -151,7 +159,7 @@ struct OCRTests {
     @Test func structuredOCRCodeStaysLiteralWhenItContainsAMediaReference() throws {
         var projection = OCRMarkdown()
         let source = "~~~\n```\n![plot](https://media.example/plot.png)\n~~~"
-        let projected = try projection.project(OCRResult(text: "", markdown: source))
+        let projected = try projection.project(OCRResult(text: "", markdown: source), pageNumber: 1)
         let result = ConverterResult(sections: [.init(markdown: projected.text)])
         #expect(projected.text.hasPrefix("````\n"))
         let html = try DocumentRenderer.render(result, to: .html)
@@ -160,7 +168,7 @@ struct OCRTests {
 
         let imageOnly = try projection.project(OCRResult(
             text: "![plot](https://media.example/plot.png)", markdown: "![plot](https://media.example/plot.png)"
-        ))
+        ), pageNumber: 2)
         #expect(imageOnly.text.isEmpty)
     }
 
@@ -184,7 +192,7 @@ struct OCRTests {
         ![missing](https://media.example/private.png)
         """#
         var projection = OCRMarkdown()
-        let projected = try projection.project(OCRResult(text: "", markdown: source))
+        let projected = try projection.project(OCRResult(text: "", markdown: source), pageNumber: 1)
         let result = ConverterResult(sections: [.init(markdown: projected.text)])
         let html = try DocumentRenderer.render(result, to: .html)
         #expect(html.contains("Use <code>&lt;account&gt;</code>, &lt;b&gt;, and &lt;account&gt; as literal text."))
@@ -203,7 +211,7 @@ struct OCRTests {
         let code = "a\n\n\nb"
         let source = "\(list)\n\n```\n\(code)\n```"
         var projection = OCRMarkdown()
-        let page = try projection.project(OCRResult(text: "", markdown: source))
+        let page = try projection.project(OCRResult(text: "", markdown: source), pageNumber: 1)
         #expect(page.text.contains(list))
         #expect(page.text.contains("```\n\(code)\n```"))
 
@@ -225,7 +233,7 @@ struct OCRTests {
     ])
     func structuredOCRPreservesInlineCodeWhitespace(_ span: String, literal: String) throws {
         var projection = OCRMarkdown()
-        let page = try projection.project(OCRResult(text: "", markdown: "Run \(span)."))
+        let page = try projection.project(OCRResult(text: "", markdown: "Run \(span)."), pageNumber: 1)
         #expect(page.text == "Run \(span).")
         let result = ConverterResult(sections: [.init(markdown: page.text)])
         #expect(try DocumentRenderer.render(result, to: .plaintext) == "Run \(literal).")
@@ -243,24 +251,24 @@ struct OCRTests {
         [^detail]: Read `10  20` units.
         """#
         var projection = OCRMarkdown()
-        let page = try projection.project(OCRResult(text: "", markdown: source))
-        #expect(page.text.contains("Revenue[^note] and costs[^note]."))
-        #expect(page.text.contains("[Ordinary jump](#fn-note)"))
+        let page = try projection.project(OCRResult(text: "", markdown: source), pageNumber: 1)
+        #expect(page.text.contains("Revenue[^ocr-1-note] and costs[^ocr-1-note]."))
+        #expect(page.text.contains("[Ordinary jump](#fn-ocr-1-note)"))
         #expect(page.text.contains(#"\[^note\] and `[^note]`"#))
-        #expect(page.text.components(separatedBy: "[^note]:").count == 2)
-        #expect(page.text.contains("[^note]: **Excludes** *tax*."))
-        #expect(page.text.contains("See detail[^detail]."))
-        #expect(page.text.contains("[^detail]: Read `10  20` units."))
+        #expect(page.text.components(separatedBy: "[^ocr-1-note]:").count == 2)
+        #expect(page.text.contains("[^ocr-1-note]: **Excludes** *tax*."))
+        #expect(page.text.contains("See detail[^ocr-1-detail]."))
+        #expect(page.text.contains("[^ocr-1-detail]: Read `10  20` units."))
 
         let result = ConverterResult(sections: [.init(markdown: page.text)])
         let html = try DocumentRenderer.render(result, to: .html)
-        #expect(html.components(separatedBy: ##"<sup class="footnote-ref"><a href="#fn-note">1</a></sup>"##).count == 3)
-        #expect(html.components(separatedBy: #"id="fn-note""#).count == 2)
-        #expect(html.contains(##"<a href="#fn-note">Ordinary jump</a>"##))
+        #expect(html.components(separatedBy: ##"<sup class="footnote-ref"><a href="#fn-ocr-1-note">1</a></sup>"##).count == 3)
+        #expect(html.components(separatedBy: #"id="fn-ocr-1-note""#).count == 2)
+        #expect(html.contains(##"<a href="#fn-ocr-1-note">Ordinary jump</a>"##))
         #expect(html.contains("Impostor"))
-        #expect(html.contains(#"<li id="fn-note"><strong>Excludes</strong> <em>tax</em>."#))
+        #expect(html.contains(#"<li id="fn-ocr-1-note"><strong>Excludes</strong> <em>tax</em>."#))
         #expect(html.contains(#"<a href="https://docs.example/tax">Reference</a> and Unsafe."#))
-        #expect(html.contains(#"<li id="fn-detail">Read <code>10  20</code> units.</li>"#))
+        #expect(html.contains(#"<li id="fn-ocr-1-detail">Read <code>10  20</code> units.</li>"#))
         for removed in ["javascript", "<img", "media.example", "removeNoteTracking", "<script"] {
             #expect(!page.text.contains(removed))
             #expect(!html.contains(removed))
@@ -270,12 +278,106 @@ struct OCRTests {
     @Test(arguments: [#"a\]b"#, #"a"x"#, "tax&fees"])
     func structuredOCRPreservesEscapedFootnoteLabels(_ label: String) throws {
         let source = "Claim[^\(label)]\n\n[^\(label)]: The note."
-        let original = ConverterResult(sections: [.init(markdown: source)])
+        let expected = "Claim[^ocr-1-\(label)]\n\n[^ocr-1-\(label)]: The note."
+        let canonical = ConverterResult(sections: [.init(markdown: expected)])
         var projection = OCRMarkdown()
-        let page = try projection.project(OCRResult(text: "", markdown: source))
+        let page = try projection.project(OCRResult(text: "", markdown: source), pageNumber: 1)
         let projected = ConverterResult(sections: [.init(markdown: page.text)])
         #expect(try DocumentRenderer.render(projected, to: .plaintext) == "Claim[1]\n\n[1] The note.")
-        #expect(try DocumentRenderer.render(projected, to: .html) == DocumentRenderer.render(original, to: .html))
+        #expect(try DocumentRenderer.render(projected, to: .html) == DocumentRenderer.render(canonical, to: .html))
+    }
+
+    @Test func structuredOCRPreservesLiteralAndSemanticBlockStarts() throws {
+        let source = ##"""
+        \# **Account number**
+
+        \- Literal bullet
+
+        3\. Literal ordinal
+
+        \---
+
+        A first line
+        \# Literal on the next line
+
+        # A real heading
+
+        1. A real list
+
+        > A real quote
+
+        ---
+
+        ```
+        # Fenced code
+        ```
+
+        ``` ``inline`` ```
+        """##
+        var projection = OCRMarkdown()
+        let page = try projection.project(OCRResult(text: "", markdown: source), pageNumber: 1)
+        #expect(page.text.contains(##"\# **Account number**"##))
+        #expect(page.text.contains(#"\- Literal bullet"#))
+        #expect(page.text.contains(#"3\. Literal ordinal"#))
+
+        let result = ConverterResult(sections: [.init(markdown: page.text)])
+        let plaintext = try DocumentRenderer.render(result, to: .plaintext)
+        #expect(plaintext.contains("# Account number"))
+        #expect(plaintext.contains("- Literal bullet"))
+        #expect(plaintext.contains("3. Literal ordinal"))
+        #expect(plaintext.contains("# Literal on the next line"))
+
+        let html = try DocumentRenderer.render(result, to: .html)
+        #expect(html.contains("<p># <strong>Account number</strong></p>"))
+        #expect(html.contains("<p>- Literal bullet</p>"))
+        #expect(html.contains("<p>3. Literal ordinal</p>"))
+        #expect(html.contains("<p>---</p>"))
+        #expect(html.contains("<h1>A real heading</h1>"))
+        #expect(html.contains("<li>A real list</li>"))
+        #expect(html.contains("<blockquote>A real quote</blockquote>"))
+        #expect(html.components(separatedBy: "<hr>").count == 2)
+        #expect(html.contains("<pre><code># Fenced code</code></pre>"))
+        #expect(html.contains("<p><code>``inline``</code></p>"))
+
+        let ordinaryHTML = try HTMLToMarkdown.convert(html: "<p># Ordinary HTML handling</p>")
+        #expect(ordinaryHTML.markdown == "# Ordinary HTML handling")
+    }
+
+    private static let pageFootnoteOCR = StructuredOCR { image in
+        let label = image.width > image.height ? "First" : "Second"
+        return "\(label) page[^1]. [Jump to note](#fn-1) or [Elsewhere](#elsewhere).\n\n[^1]: **\(label) note.**"
+    }
+
+    private static func expectDistinctPageFootnotes(_ result: ConverterResult) throws {
+        #expect(result.sections.map(\.pageRange) == [1...1, 2...2])
+        let markdown = result.markdown()
+        #expect(markdown.contains("First page[^ocr-1-1]."))
+        #expect(markdown.contains("Second page[^ocr-2-1]."))
+        #expect(markdown.contains("[Jump to note](#fn-ocr-1-1)"))
+        #expect(markdown.contains("[Jump to note](#fn-ocr-2-1)"))
+        #expect(markdown.components(separatedBy: "[Elsewhere](#elsewhere)").count == 3)
+
+        let plaintext = try DocumentRenderer.render(result, to: .plaintext)
+        #expect(plaintext.contains("First page[1]."))
+        #expect(plaintext.contains("Second page[2]."))
+        #expect(plaintext.contains("[1] First note."))
+        #expect(plaintext.contains("[2] Second note."))
+
+        let html = try DocumentRenderer.render(result, to: .html)
+        #expect(html.contains(##"href="#fn-ocr-1-1">1</a>"##))
+        #expect(html.contains(##"href="#fn-ocr-2-1">2</a>"##))
+        #expect(html.contains(#"<li id="fn-ocr-1-1"><strong>First note.</strong></li>"#))
+        #expect(html.contains(#"<li id="fn-ocr-2-1"><strong>Second note.</strong></li>"#))
+    }
+
+    @Test func structuredMultiPageTIFFKeepsDistinctFootnotes() async throws {
+        let tiff = Self.tiffData([
+            Self.makeTextImage("First", width: 320, height: 160),
+            Self.makeTextImage("Second", width: 160, height: 320),
+        ])
+        let registry = DocumentConverterRegistry().registering(ImageOCRConverter(ocr: Self.pageFootnoteOCR))
+        let result = try await PicoDocsEngine.convert(data: tiff, filename: "notes.tiff", registry: registry)
+        try Self.expectDistinctPageFootnotes(result)
     }
 
     @Test func structuredMultiPageTIFFRejectsExhaustedDocumentBudget() async throws {
@@ -364,6 +466,23 @@ struct OCRTests {
         #expect(result.sections.map(\.pageRange) == [1...1, 2...2])
         #expect(result.sections.map { $0.metadata["extractionMethod"] } == ["pdfkit", "ocr"])
         #expect(result.sections.map(\.markdown) == ["Selectable Layer Text", Self.ocrTable])
+    }
+
+    @Test func structuredMultiPagePDFKeepsDistinctFootnotes() async throws {
+        let document = PDFDocument()
+        let images = [
+            Self.makeTextImage("First", width: 320, height: 160),
+            Self.makeTextImage("Second", width: 160, height: 320),
+        ]
+        for (index, image) in images.enumerated() {
+            let scanned = try #require(PDFDocument(data: Self.imageOnlyPDF(image)))
+            let page = try #require(scanned.page(at: 0))
+            document.insert(page, at: index)
+        }
+        let data = try #require(document.dataRepresentation())
+        let registry = DocumentConverterRegistry().registering(PDFConverter(ocr: Self.pageFootnoteOCR))
+        let result = try await PicoDocsEngine.convert(data: data, filename: "notes.pdf", registry: registry)
+        try Self.expectDistinctPageFootnotes(result)
     }
 
     @Test func structuredPDFOCRRejectsBudgetExceededAfterSelectableText() async throws {

@@ -7,7 +7,7 @@ struct OCRMarkdown {
     private var inputBudget = DocumentRenderer.InputBudget()
     private var outputBudget = DocumentRenderer.InputBudget()
 
-    mutating func project(_ result: OCRResult) throws -> (text: String, structured: Bool) {
+    mutating func project(_ result: OCRResult, pageNumber: Int) throws -> (text: String, structured: Bool) {
         guard let source = result.markdown else {
             return (result.text.trimmingCharacters(in: .whitespacesAndNewlines), false)
         }
@@ -24,11 +24,26 @@ struct OCRMarkdown {
         // OCR supplies no image bytes. No reference may reach a downstream
         // Markdown viewer that could resolve or fetch it.
         _ = try body.select((Self.discardedTags + ["img"]).joined(separator: ", ")).remove()
-        for link in try body.select("a[href]") {
-            let href = try Parser.unescapeEntities(link.attr("href"), true)
-            if !DocumentRenderer.isSafeURL(href, isImage: false) { _ = try link.removeAttr("href") }
+        // OCR pages can independently reuse the same label. Scope the
+        // renderer-generated definitions and their fragment links to this page.
+        var footnoteTargets: [String: String] = [:]
+        for note in try body.select("section.footnotes > ol > li[id]") {
+            let target = try note.attr("id")
+            guard target.hasPrefix("fn-"), target.count > 3 else { continue }
+            let scoped = "fn-ocr-\(pageNumber)-\(target.dropFirst(3))"
+            footnoteTargets[target] = scoped
+            _ = try note.attr("id", scoped)
         }
-        let markdown = HTMLToMarkdown.convert(element: body, preserveProjectedFootnotes: true)
+        for link in try body.select("a[href]") {
+            let href = try link.attr("href")
+            let decoded = try Parser.unescapeEntities(href, true)
+            if !DocumentRenderer.isSafeURL(decoded, isImage: false) {
+                _ = try link.removeAttr("href")
+            } else if href.hasPrefix("#"), let target = footnoteTargets[String(href.dropFirst())] {
+                _ = try link.attr("href", "#" + target)
+            }
+        }
+        let markdown = HTMLToMarkdown.convert(element: body, ocrProjection: true)
         if !markdown.isEmpty { try outputBudget.append(markdown) }
         return (markdown, true)
     }

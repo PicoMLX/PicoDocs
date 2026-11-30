@@ -88,7 +88,7 @@ public struct ImageOCRConverter: DocumentConverter {
                 continue
             }
             try Task.checkCancellation()
-            let page = try markdown.project(result)
+            let page = try markdown.project(result, pageNumber: index + 1)
             if page.structured { structuredFrames.insert(index) }
             frameTexts.append(page.text)
         }

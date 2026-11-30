@@ -102,7 +102,7 @@ public struct PDFConverter: DocumentConverter {
                     continue
                 }
                 try Task.checkCancellation()
-                let content = try markdown.project(result)
+                let content = try markdown.project(result, pageNumber: pageNumber)
                 if !content.text.isEmpty {
                     if content.structured { structuredIndices.insert(sections.count) }
                     sections.append(DocumentSection(
