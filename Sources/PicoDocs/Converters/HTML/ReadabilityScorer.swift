@@ -30,18 +30,51 @@ enum ReadabilityScorer {
     /// Minimum extracted text length to trust the result. Below this we return
     /// `nil` so the caller converts the full body instead of a tiny fragment.
     private static let minArticleTextLength = 140
+    private static let retryBelowTextLength = 500
 
-    /// Best-effort extraction. Never throws: any SwiftSoup error degrades to
-    /// `nil` (caller falls back to full-body conversion).
-    static func parse(_ document: Document) -> Result? {
+    private struct Heuristics: OptionSet {
+        let rawValue: Int
+
+        static let filterUnlikelyNodes = Self(rawValue: 1 << 0)
+        static let classWeights = Self(rawValue: 1 << 1)
+        static let filterShortSiblings = Self(rawValue: 1 << 2)
+    }
+
+    private static let initialHeuristics: Heuristics = [.filterUnlikelyNodes, .classWeights, .filterShortSiblings]
+    private static let retries: [Heuristics] = [
+        [.classWeights, .filterShortSiblings],
+        [.filterShortSiblings],
+        [],
+    ]
+
+    /// Each attempt reparses the original document because stripping and
+    /// sibling selection both mutate the DOM.
+    static func parse(_ html: String, baseURI: String) -> Result? {
+        // Keep the full-body fallback for pages without a credible initial
+        // candidate. Retries correct short, confidently selected fragments.
+        guard !Task.isCancelled, let document = try? SwiftSoup.parse(html, baseURI),
+              let first = parseAttempt(document, heuristics: initialHeuristics) else { return nil }
+        guard first.readable.length < retryBelowTextLength else { return first }
+
+        var best = first
+        for heuristics in retries {
+            guard !Task.isCancelled, let document = try? SwiftSoup.parse(html, baseURI) else { break }
+            guard let result = parseAttempt(document, heuristics: heuristics) else { continue }
+            if result.readable.length >= retryBelowTextLength { return result }
+            if result.readable.length > best.readable.length { best = result }
+        }
+        return best
+    }
+
+    private static func parseAttempt(_ document: Document, heuristics: Heuristics) -> Result? {
         guard let body = document.body() else { return nil }
 
         let meta = metadata(document)
-        stripUnlikelyNodes(in: body)
+        stripUnlikelyNodes(in: body, useClassSignals: heuristics.contains(.filterUnlikelyNodes))
 
         // Score the candidate paragraphs and propagate to their ancestors.
         var scores: [ObjectIdentifier: Double] = [:]
-        var candidates: [ObjectIdentifier: Element] = [:]
+        var candidates: [Element] = []
 
         for paragraph in scoreableNodes(in: body) {
             let innerText = text(paragraph)
@@ -57,8 +90,9 @@ enum ReadabilityScorer {
             for (level, ancestor) in ancestors.enumerated() {
                 let key = ObjectIdentifier(ancestor)
                 if scores[key] == nil {
-                    scores[key] = baseScore(ancestor)
-                    candidates[key] = ancestor
+                    let weight = heuristics.contains(.classWeights) ? classWeight(ancestor) : 0
+                    scores[key] = baseScore(ancestor) + weight
+                    candidates.append(ancestor)
                 }
                 let divider: Double = level == 0 ? 1 : (level == 1 ? 2 : Double(level) * 3)
                 scores[key, default: 0] += contentScore / divider
@@ -66,9 +100,11 @@ enum ReadabilityScorer {
         }
 
         // Scale each candidate by (1 - link density) and pick the best.
+        // Discovery order breaks ties consistently across fresh parses.
         var bestCandidate: Element?
         var topScore = -Double.greatestFiniteMagnitude
-        for (key, element) in candidates {
+        for element in candidates {
+            let key = ObjectIdentifier(element)
             let scaled = (scores[key] ?? 0) * (1 - linkDensity(element))
             scores[key] = scaled
             if scaled > topScore {
@@ -78,7 +114,10 @@ enum ReadabilityScorer {
         }
         guard let topCandidate = bestCandidate else { return nil }
 
-        let article = assembleArticle(topCandidate, topScore: topScore, scores: scores)
+        let article = assembleArticle(
+            topCandidate, topScore: topScore, scores: scores,
+            minSiblingTextLength: heuristics.contains(.filterShortSiblings) ? 25 : 1
+        )
 
         let articleText = text(article)
         guard articleText.count >= minArticleTextLength else { return nil }
@@ -131,7 +170,7 @@ enum ReadabilityScorer {
     /// pruning whole subtrees in place. We never recurse into a node we remove,
     /// so discarded subtrees aren't processed (cheaper than flattening the whole
     /// tree first, then revisiting children of already-removed ancestors).
-    private static func stripUnlikelyNodes(in element: Element) {
+    private static func stripUnlikelyNodes(in element: Element, useClassSignals: Bool) {
         for child in element.children().array() {
             let tag = child.tagName().lowercased()
             // Never strip anchors themselves, but still descend into kept nodes.
@@ -140,17 +179,18 @@ enum ReadabilityScorer {
                     try? child.remove()
                     continue
                 }
-                let signature = (attr(child, "class") + " " + attr(child, "id") + " " + attr(child, "role"))
-                    .lowercased()
                 // MathJax adds CtxtMenu classes to the equation itself.
-                if !equationTags.contains(tag), !signature.isEmpty,
-                   unlikely.contains(where: { signature.contains($0) }),
-                   !maybe.contains(where: { signature.contains($0) }) {
-                    try? child.remove()
-                    continue
+                if useClassSignals, !equationTags.contains(tag) {
+                    let signature = (attr(child, "class") + " " + attr(child, "id") + " " + attr(child, "role"))
+                        .lowercased()
+                    if unlikely.contains(where: { signature.contains($0) }),
+                       !maybe.contains(where: { signature.contains($0) }) {
+                        try? child.remove()
+                        continue
+                    }
                 }
             }
-            stripUnlikelyNodes(in: child)
+            stripUnlikelyNodes(in: child, useClassSignals: useClassSignals)
         }
     }
 
@@ -194,7 +234,7 @@ enum ReadabilityScorer {
         default:
             score = 0
         }
-        return score + classWeight(element)
+        return score
     }
 
     /// +/- weight from positive/negative class & id signals.
@@ -243,7 +283,9 @@ enum ReadabilityScorer {
     /// per-node base URIs (link resolution) are preserved — the same ordered set
     /// as Readability's "wrap siblings in a new container", without allocating a
     /// node or relying on element-construction APIs.
-    private static func assembleArticle(_ topCandidate: Element, topScore: Double, scores: [ObjectIdentifier: Double]) -> Element {
+    private static func assembleArticle(
+        _ topCandidate: Element, topScore: Double, scores: [ObjectIdentifier: Double], minSiblingTextLength: Int
+    ) -> Element {
         // A candidate inside a table renders correctly only from the <table>
         // (otherwise the cells are concatenated instead of forming a table).
         let candidate = enclosingTable(of: topCandidate) ?? topCandidate
@@ -273,7 +315,7 @@ enum ReadabilityScorer {
         for child in root.getChildNodes() {
             if let element = child as? Element {
                 if element === anchor { continue }
-                if !keepAsArticleContent(element, threshold: threshold, scores: scores) {
+                if !keepAsArticleContent(element, threshold: threshold, scores: scores, minTextLength: minSiblingTextLength) {
                     try? element.remove()
                 }
             } else if let textNode = child as? TextNode {
@@ -317,7 +359,9 @@ enum ReadabilityScorer {
     /// `<ul>`/`<section>`/`<table>`/`<header>` — must read like content (real
     /// text, low link density), so navigation and related-link blocks are dropped
     /// rather than kept by tag alone.
-    private static func keepAsArticleContent(_ element: Element, threshold: Double, scores: [ObjectIdentifier: Double]) -> Bool {
+    private static func keepAsArticleContent(
+        _ element: Element, threshold: Double, scores: [ObjectIdentifier: Double], minTextLength: Int
+    ) -> Bool {
         if unconditionalKeepTags.contains(element.tagName().lowercased()) {
             return true
         }
@@ -325,7 +369,7 @@ enum ReadabilityScorer {
             return true
         }
         let elementText = text(element)
-        let qualifies = elementText.count >= 25 || hasMediaOrMath(element)
+        let qualifies = elementText.count >= minTextLength || hasMediaOrMath(element)
             || (element.tagName() == "p" && !elementText.isEmpty && isBesideEquation(element))
         return qualifies && linkDensity(element) < 0.5
     }

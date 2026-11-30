@@ -164,6 +164,42 @@ struct ReadabilityExtractionTests {
         #expect(markdown.contains("![Deferred editorial photo](/deferred.jpg)"))
         #expect(!markdown.contains("/banner.jpg"))
     }
+
+    @Test("Equal-scoring articles are selected in document order")
+    func breaksCandidateTiesInDocumentOrder() async throws {
+        let detail = String(repeating: "The paragraph explains the subject in detail, with enough words to be substantial. ", count: 8)
+        let markdown = try await readerMarkdown("""
+        <html><body>
+        <section><div><div><p>Alpha. \(detail)</p></div></div></section>
+        <section><div><div><p>Bravo. \(detail)</p></div></div></section>
+        </body></html>
+        """)
+        #expect(markdown.contains("Alpha."))
+        #expect(!markdown.contains("Bravo."))
+    }
+
+    @Test("Falls back to the whole body when every scoring attempt is too short")
+    func fallsBackForShortDocuments() async throws {
+        let html = "<html><body><p>A short page with a little text.</p></body></html>"
+        #expect(ReadabilityScorer.parse(html, baseURI: "") == nil)
+        let markdown = try await readerMarkdown(html)
+        #expect(markdown.contains("A short page with a little text."))
+    }
+
+    @Test("Keeps the full body when the initial scoring pass has no candidate")
+    func fallsBackWithoutAnInitialCandidate() async throws {
+        let detail = String(repeating: "This side panel has more text than the minimum required to start scoring it. ", count: 8)
+        let html = """
+        <html><body>
+        <h1>Full page heading</h1>
+        <section class="sidebar"><div><div><p>\(detail)</p></div></div></section>
+        </body></html>
+        """
+        #expect(ReadabilityScorer.parse(html, baseURI: "") == nil)
+        let markdown = try await readerMarkdown(html)
+        #expect(markdown.contains("Full page heading"))
+        #expect(markdown.contains("This side panel"))
+    }
 }
 
 @Suite("Readability compatibility")

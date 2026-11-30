@@ -31,18 +31,13 @@ public struct HTMLConverter: DocumentConverter {
         }
         let baseURI = info.url?.absoluteString ?? ""
 
-        // Reader-mode extraction (default on): keep the main article, drop
-        // nav/ads/boilerplate. The scorer mutates the DOM it walks, so it gets
-        // its own parse; a confident hit returns immediately, otherwise we fall
-        // through to converting the full document body (no regression).
+        // Reader-mode extraction (default on) gets fresh DOMs for its attempts.
+        // Fall back to the full document body when no article is found.
         if info.enhanceReadability,
-           let scored = try? SwiftSoup.parse(html, baseURI),
-           let result = ReadabilityScorer.parse(scored) {
+           let result = ReadabilityScorer.parse(html, baseURI: baseURI) {
             let markdown = HTMLToMarkdown.convert(element: result.article)
             if !markdown.isEmpty {
-                let title = result.readable.title.isEmpty
-                    ? (try? scored.title()).flatMap { $0.isEmpty ? nil : $0 }
-                    : result.readable.title
+                let title = result.readable.title.isEmpty ? nil : result.readable.title
                 let section = DocumentSection(title: title, kind: .body, markdown: markdown)
                 return ConverterResult(title: title, author: result.readable.byline, sections: [section])
             }

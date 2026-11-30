@@ -66,9 +66,8 @@ public struct Readability: Sendable {
 
     public func parse() async throws -> Readable {
         let loaded = try await loadHTML()
-        let scoredDocument = try SwiftSoup.parse(loaded.html, loaded.baseURI)
 
-        if let result = ReadabilityScorer.parse(scoredDocument) {
+        if let result = ReadabilityScorer.parse(loaded.html, baseURI: loaded.baseURI) {
             return result.readable
         }
 
