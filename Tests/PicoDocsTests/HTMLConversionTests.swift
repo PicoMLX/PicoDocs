@@ -704,6 +704,100 @@ struct ReadabilityExtractionTests {
         #expect(readable.textContent.contains("the workshop handbook"))
     }
 
+    @Test("Recovery stays inside the selected semantic article", arguments: [
+        ("article", "", 0),
+        ("article", "", 1),
+        ("article", "", 2),
+        ("div", " role=\"article\"", 2),
+    ])
+    func readabilityRecoveryStaysInsideArticle(_ tag: String, _ attributes: String, _ wrapperCount: Int) async throws {
+        let article = String(repeating: "The city catalog lists new public works, library hours, community programs, bus schedules, and dates for the summer workshops. ", count: 10)
+            .trimmingCharacters(in: .whitespaces)
+        let body = String(repeating: "<div>", count: wrapperCount) + "<p>\(article)</p>"
+            + String(repeating: "</div>", count: wrapperCount)
+        let profile = String(repeating: "The author grew up in Cedar Grove and spent twenty years designing furniture for local clients. ", count: 4)
+        let html = """
+        <div class="story-content">
+          <div><\(tag)\(attributes)>\(body)</\(tag)></div>
+          <section><p>\(profile)</p></section>
+        </div>
+        """
+        #expect(try await readerMarkdown(html) == article)
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        #expect(readable.textContent == article)
+    }
+
+    private enum ProseRemainder: CaseIterable {
+        case none, links, narrative
+    }
+
+    @Test("Recovery measures only prose outside the selected quote or list subtree", arguments: [
+        ("blockquote", ProseRemainder.none),
+        ("li", ProseRemainder.none),
+        ("blockquote", ProseRemainder.links),
+        ("li", ProseRemainder.links),
+        ("blockquote", ProseRemainder.narrative),
+        ("li", ProseRemainder.narrative),
+    ])
+    private func readabilityRecoveryMeasuresNewProse(_ tag: String, _ remainder: ProseRemainder) async throws {
+        let article = String(repeating: "The city catalog lists new public works, library hours, community programs, bus schedules, and dates for the summer workshops. ", count: 5)
+            .trimmingCharacters(in: .whitespaces)
+        let neighbor = "A short notice explains which entrance opens before the morning session."
+        let additional = String(repeating: "Instructors will collect notes from participants before outlining their next assignment. ", count: 3)
+        let inline = "the final workshop"
+        let additionalHTML: String
+        switch remainder {
+        case .none: additionalHTML = ""
+        case .links: additionalHTML = "<a href=\"/catalog\">\(String(additional.prefix(120)))</a>"
+        case .narrative: additionalHTML = "\(additional)<em>\(inline)</em>"
+        }
+        let container = "<\(tag)><div><div><p>\(article)</p></div></div>\(additionalHTML)</\(tag)>"
+        let html = "<article>\(tag == "li" ? "<ul>\(container)</ul>" : container)<p>\(neighbor)</p></article>"
+
+        let markdown = try await readerMarkdown(html)
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        let recovered = remainder == .narrative
+        #expect(markdown.contains("The city catalog lists new public works"))
+        #expect(readable.textContent.contains(article))
+        #expect(markdown.contains(neighbor) == recovered)
+        #expect(readable.textContent.contains(neighbor) == recovered)
+        if recovered {
+            #expect(markdown.contains("Instructors will collect notes from participants before outlining their next assignment"))
+            #expect(markdown.contains("*\(inline)*"))
+            #expect(readable.textContent.contains(inline))
+        }
+    }
+
+    @Test("Repeated sections cannot borrow prose from unrelated siblings", arguments: [false, true])
+    func readabilityRecoveryKeepsMatchingPeers(_ substantialPeers: Bool) async throws {
+        let article = String(repeating: "The city catalog lists new public works, library hours, community programs, bus schedules, and dates for the summer workshops. ", count: 5)
+            .trimmingCharacters(in: .whitespaces)
+        let first = "Prepare a clean workspace and arrange the materials."
+        let second = "Return the unused materials to the labeled storage boxes."
+        let continuation = " Participants have enough time to compare their work with the samples before moving to the next exercise."
+        let profile = "The instructor was born in Cedar Grove. She writes novels, designs furniture, and maintains a small farm."
+        let bio = String(repeating: profile + " ", count: 3)
+        let html = """
+        <main><div>
+          <div class="step"><div><div><p>\(article)</p></div></div></div>
+          <div class="step"><div><p>\(first)\(substantialPeers ? continuation : "")</p></div></div>
+          <div class="instructor-profile"><p>\(bio)</p></div>
+          <div class="step"><div><p>\(second)\(substantialPeers ? continuation : "")</p></div></div>
+        </div></main>
+        """
+        let markdown = try await readerMarkdown(html)
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        #expect(markdown.contains(first) == substantialPeers)
+        #expect(markdown.contains(second) == substantialPeers)
+        #expect(!markdown.contains(profile))
+        #expect(readable.textContent.contains(first) == substantialPeers)
+        #expect(readable.textContent.contains(second) == substantialPeers)
+        #expect(!readable.textContent.contains(profile))
+    }
+
     @Test("Readability excludes an independent nested article during recovery", arguments: [
         ("article", ""),
         ("div", " role=\"article\""),
