@@ -166,6 +166,16 @@ struct HTMLConversionTests {
         }
     }
 
+    @Test("HTML and plain text retain adjacent equation and code content")
+    func importedMathBesideCode() async throws {
+        let html = #"<p><math alttext="x"><mi>x</mi></math><code>foo</code><math alttext="y"><mi>y</mi></math></p>"#
+        let result = try await PicoDocsEngine.convert(
+            data: Data(html.utf8), filename: "equations.html", enhanceReadability: false
+        )
+        #expect(try DocumentRenderer.render(result, to: .plaintext) == "$x$foo$y$")
+        #expect(try DocumentRenderer.render(result, to: .html).contains("$x$<code>foo</code>$y$"))
+    }
+
     @Test("Table escapes protect pipe structure and round-trip literal TeX")
     func mathInTableCells() async throws {
         let html = #"<table><tr><th>Pipe</th><th>TeX command</th></tr><tr><td><math alttext="a|b"><mi>a</mi></math></td><td><math alttext="a\|b"><mi>a</mi></math></td></tr></table>"#

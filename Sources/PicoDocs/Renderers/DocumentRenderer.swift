@@ -795,11 +795,16 @@ public enum DocumentRenderer {
 
     private struct InlineLink { let label: String; let url: String; let isImage: Bool; var imageSource: String? = nil }
 
+    private struct ProtectedSpan {
+        let text: String
+        let isCode: Bool
+    }
+
     /// Protects inline code and TeX from Markdown escape and emphasis passes.
-    private static func extractCodeSpans(_ text: String) -> (text: String, spans: [String]) {
-        var spans: [String] = []
-        func placeholder(for literal: String) -> String {
-            spans.append(literal)
+    private static func extractCodeSpans(_ text: String) -> (text: String, spans: [ProtectedSpan]) {
+        var spans: [ProtectedSpan] = []
+        func placeholder(for literal: String, isCode: Bool) -> String {
+            spans.append(ProtectedSpan(text: literal, isCode: isCode))
             return "\(codeOpen)\(spans.count - 1)\(codeClose)"
         }
         let result = MarkdownTableCell.mapCodeSpans(protectInlineSentinels(text), keepDelimiters: false, code: { raw in
@@ -807,8 +812,8 @@ public enum DocumentRenderer {
             if content.hasPrefix(" "), content.hasSuffix(" "), content.contains(where: { $0 != " " }) {
                 content = String(content.dropFirst().dropLast())
             }
-            return placeholder(for: content)
-        }, math: placeholder, plain: { $0 })
+            return placeholder(for: content, isCode: true)
+        }, math: { placeholder(for: $0, isCode: false) }, plain: { $0 })
         return (result, spans)
     }
 
@@ -906,14 +911,17 @@ public enum DocumentRenderer {
         result = try boundedInlineTokenReplacements(result, open: linkOpen, close: linkClose, replacements: linkTags, maximumBytes: budget.remaining)
         result = try boundedHTMLWhitespaceReferences(result, maximumBytes: budget.remaining)
         result = restoreEscapes(result, html: true)
-        var codeTags: [String] = [], codeBytes = 0
+        var literalHTML: [String] = [], literalBytes = 0
         for span in spans {
-            guard budget.remaining - codeBytes >= 13 else { throw PicoDocsError.fileCorrupted }
-            let escaped = try boundedEscapeHTML(span, maximumBytes: budget.remaining - codeBytes - 13)
-            let tag = "<code>\(escaped)</code>"
-            codeBytes += tag.utf8.count; codeTags.append(tag)
+            let wrapperBytes = span.isCode ? 13 : 0
+            let remaining = budget.remaining - literalBytes - wrapperBytes
+            guard remaining >= 0 else { throw PicoDocsError.fileCorrupted }
+            let escaped = try boundedEscapeHTML(span.text, maximumBytes: remaining)
+            let fragment = span.isCode ? "<code>\(escaped)</code>" : escaped
+            literalBytes += fragment.utf8.count
+            literalHTML.append(fragment)
         }
-        result = try boundedInlineTokenReplacements(result, open: codeOpen, close: codeClose, replacements: codeTags, maximumBytes: budget.remaining)
+        result = try boundedInlineTokenReplacements(result, open: codeOpen, close: codeClose, replacements: literalHTML, maximumBytes: budget.remaining)
         guard result.utf8.count <= budget.remaining else { throw PicoDocsError.fileCorrupted }
         budget.remaining -= result.utf8.count
         return restoreInlineSentinels(result)
@@ -1031,7 +1039,7 @@ public enum DocumentRenderer {
         result = (try? boundedInlineTokenReplacements(result, open: linkOpen, close: linkClose, replacements: links.map { applyEmphasisStrip($0.label) }, maximumBytes: Int.max)) ?? result
         result = restoreWhitespaceReferences(result, html: false)
         result = restoreEscapes(result, html: false)
-        result = (try? boundedInlineTokenReplacements(result, open: codeOpen, close: codeClose, replacements: spans, maximumBytes: Int.max)) ?? result
+        result = (try? boundedInlineTokenReplacements(result, open: codeOpen, close: codeClose, replacements: spans.map(\.text), maximumBytes: Int.max)) ?? result
         return restoreInlineSentinels(result)
     }
 
