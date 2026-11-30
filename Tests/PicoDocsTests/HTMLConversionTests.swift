@@ -667,6 +667,43 @@ struct ReadabilityExtractionTests {
         ).markdown()
     }
 
+    @Test("Readability recovers prose around a high-scoring nested introduction", arguments: [
+        ("article", ""),
+        ("div", " class=\"story-body\""),
+        ("div", ""),
+    ])
+    func readabilityRecoverNestedSections(_ tag: String, _ attributes: String) async throws {
+        let introduction = String(repeating: "This introduction describes the workshop, the venue, the tools, the schedule, the supplies, and the equipment visitors should bring. ", count: 5)
+            .trimmingCharacters(in: .whitespaces)
+        let firstStep = "Prepare a clean workspace, spread out a protective cloth, and sort the materials by size before beginning the morning session."
+        let lastStep = "At the end of the workshop, return unused materials to the labeled boxes and leave the completed project near the window to dry."
+        let html = """
+        <main><\(tag)\(attributes)>
+          <div class="step"><div><div><p>\(introduction)</p></div></div></div>
+          <div class="related"><p><a href="/catalog">Unrelated recommendations and more products to review before attending the workshop.</a></p></div>
+          <div class="step"><div><p>\(firstStep)</p><ul><li>Protective cloth</li><li>Storage boxes</li></ul>
+              <div class="related-content"><p><a href="/catalog">More products unrelated to the instructions</a></p></div>
+          </div></div>
+          <div class="step"><div><p>\(lastStep) See <a class="related-citation" href="/handbook">the workshop handbook</a>.</p></div></div>
+        </\(tag)></main>
+        """
+        let markdown = try await readerMarkdown(html)
+        #expect(markdown.contains(introduction))
+        #expect(markdown.contains(firstStep))
+        #expect(markdown.contains(lastStep))
+        #expect(markdown.contains("Protective cloth"))
+        #expect(!markdown.contains("Unrelated recommendations"))
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        #expect(readable.textContent.contains(firstStep))
+        #expect(readable.textContent.contains(lastStep))
+        #expect(!readable.textContent.contains("Unrelated recommendations"))
+        #expect(!readable.textContent.contains("More products unrelated to the instructions"))
+        #expect(!markdown.contains("More products unrelated to the instructions"))
+        #expect(markdown.contains("[the workshop handbook](/handbook)"))
+        #expect(readable.textContent.contains("the workshop handbook"))
+    }
+
     @Test("A longer comment thread cannot replace or extend a short article", arguments: [
         ("article", " class=\"article\"", false),
         ("article", " class=\"article\"", true),
