@@ -523,7 +523,7 @@ public struct WordConverter: DocumentConverter {
     }
 
     private static func escapeLiteralText(_ text: String) -> String {
-        MarkdownLiteral.escapePunctuation(text, characters: #"\`*_{}[]<>"#)
+        MarkdownLiteral.escapePunctuation(text, characters: #"\`*_{}[]<>$"#)
     }
 
     private static func escapeCanonicalLabel(_ text: String) -> String {

@@ -238,6 +238,44 @@ struct HTMLConversionTests {
         #expect(html.contains("<p>Ordinary line<br>\nand <strong>bold</strong> text.</p>"))
     }
 
+    @Test("TeX quotes and verbatim percentages remain opaque", arguments: [true, false])
+    func inlineTeXQuotesAndVerbatim(_ enhanceReadability: Bool) async throws {
+        let quotes = #"\text{``yes''}+\{x\}"#
+        let verbatim = #"\verb|20%|+\verb*+a%b++\{y\}"#
+        let source = """
+        <article>
+        <p>This paragraph anchors the example in a real article and keeps sufficient ordinary text around the inline
+        equations to test the complete reader conversion with each Readability setting.</p>
+        <p>The quotation <math alttext="\(quotes)"><mi>quote</mi></math><code>nearby</code> stays literal.</p>
+        <p>The verbatim example <mjx-container><mjx-math aria-hidden="true">visual copy</mjx-math><mjx-assistive-mml>
+        <math><semantics><mi>verbatim</mi><annotation encoding="application/x-tex">\(verbatim)% discard this comment
+        +z</annotation></semantics></math></mjx-assistive-mml></mjx-container> stays readable.</p>
+        </article>
+        """
+        let result = try await PicoDocsEngine.convert(
+            data: Data(source.utf8), filename: "inline-tex.html", enhanceReadability: enhanceReadability
+        )
+        let quotedMath = "$\(quotes)$"
+        let verbatimMath = "$\(verbatim) +z$"
+        let html = try DocumentRenderer.render(result, to: .html)
+        let visibleHTML = try SwiftSoup.parse(html).body()?.text() ?? ""
+        for output in [result.markdown(), try DocumentRenderer.render(result, to: .plaintext), visibleHTML] {
+            #expect(output.contains(quotedMath))
+            #expect(output.contains(verbatimMath))
+            #expect(!output.contains("discard this comment"))
+            #expect(!output.contains("visual copy"))
+        }
+        #expect(try SwiftSoup.parse(html).select("code").array().map { try $0.text() } == ["nearby"])
+        for (format, path) in [(ExportableFileType.docx, "word/document.xml"), (.pptx, "ppt/slides/slide1.xml")] {
+            let data = try PicoDocsEngine.write(result, to: format)
+            let archive = try Archive(data: data, accessMode: .read, pathEncoding: nil)
+            let bytes = try ZIPEntryReader.read(archive, path: path)
+            let xml = String(decoding: try #require(bytes), as: UTF8.self)
+            #expect(xml.contains(quotedMath))
+            #expect(xml.contains(verbatimMath))
+        }
+    }
+
     @Test("Prices and escaped dollars stay distinct from math")
     func dollarsOutsideMath() async throws {
         let imported = try await fullBodyMarkdown("<p>The literal $rate$ is a placeholder.</p>")

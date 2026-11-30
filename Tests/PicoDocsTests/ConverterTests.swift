@@ -475,11 +475,38 @@ struct ConverterTests {
 
     @Test("CSV cell with a backslash and a pipe round-trips through the Markdown table")
     func csvBackslashPipeCell() async throws {
-        let csv = "Col\na\\b|c"   // value: a\b|c (backslash, then a literal pipe)
+        let cell = #"a\b|c $x_{i}$"#
+        let csv = "Col\n" + cell
         let result = try await PicoDocsEngine.convert(data: Data(csv.utf8), filename: "t.csv")
         #expect(result.markdown().contains("a\\\\b\\|c"))   // escaped in the table as a\\b\|c
-        let text = try DocumentRenderer.render(result, to: .plaintext)
-        #expect(text.contains("a\\b|c"))                     // unescaped back to a\b|c
+        #expect(try DocumentRenderer.render(result, to: .plaintext).contains(cell))
+        #expect(try DocumentRenderer.render(result, to: .html).contains(cell))
+    }
+
+    @Test func nativeTextKeepsDollarDelimitedBackslashesLiteral() async throws {
+        let literal = #"$x\{i\}$"#
+        let escapedRTF = literal.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "{", with: "\\{").replacingOccurrences(of: "}", with: "\\}")
+        let rtf = #"{\rtf1\ansi "# + escapedRTF + "}"
+        let sources = [
+            ("literal.txt", Data(literal.utf8)),
+            ("literal.rtf", Data(rtf.utf8)),
+            ("literal.pages", PagesConverterTests.makePagesFile(paragraphs: [literal])),
+            ("literal.key", KeynoteConverterTests.makeKeynoteFile(slides: [literal]))
+        ]
+        for (filename, data) in sources {
+            let result = try await PicoDocsEngine.convert(data: data, filename: filename)
+            let plain = try DocumentRenderer.render(result, to: .plaintext)
+            let html = try DocumentRenderer.render(result, to: .html)
+            #expect(plain == literal, "\(filename)")
+            #expect(html.contains("<p>" + literal + "</p>"), "\(filename)")
+        }
+        let markdown = try await PicoDocsEngine.convert(data: Data(literal.utf8), filename: "math.md")
+        #expect(markdown.markdown() == literal)
+        #expect(try DocumentRenderer.render(markdown, to: .plaintext) == literal)
+        let code = "`" + literal + "`"
+        let literalCode = try await PicoDocsEngine.convert(data: Data(code.utf8), filename: "code.txt")
+        #expect(try DocumentRenderer.render(literalCode, to: .html).contains("<code>" + literal + "</code>"))
     }
 
     @Test("EPUB converts spine chapters and reads metadata")

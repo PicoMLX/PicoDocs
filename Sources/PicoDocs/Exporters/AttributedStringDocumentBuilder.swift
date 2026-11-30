@@ -146,7 +146,7 @@ enum AttributedStringDocumentBuilder {
     /// separators for hard breaks. Literal code and escaped punctuation stay literal.
     private static func tableMarkup(_ nodes: [MarkdownInline]) throws -> String {
         func escaped(_ text: String) throws -> String {
-            try escapedText(text, punctuation: #"\`*_[]<>"#)
+            try escapedText(text, punctuation: #"\`*_[]<>$"#)
         }
         func destination(_ text: String) -> String {
             "<" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "<", with: "%3C").replacingOccurrences(of: ">", with: "%3E") + ">"
@@ -182,7 +182,7 @@ enum AttributedStringDocumentBuilder {
         func escaped(_ text: String) throws -> String {
             // The reader already escapes hyperlink labels before adding Markdown.
             guard escapeLiterals, link == nil else { return text }
-            return try escapedText(text, punctuation: #"\`*_{}[]<>()#+-.!|~"#)
+            return try escapedText(text, punctuation: #"\`*_{}[]<>()#+-.!|~$"#)
         }
         for node in nodes {
             try Task.checkCancellation()

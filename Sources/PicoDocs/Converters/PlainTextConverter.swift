@@ -48,7 +48,7 @@ public struct PlainTextConverter: DocumentConverter {
         let mime = info.mimeType?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased()
         let isMarkdown = ["md", "markdown", "mdown", "mkd", "mkdn"].contains(ext)
             || mime == "text/markdown" || mime == "text/x-markdown"
-        let markdown = isMarkdown ? text : MarkdownLiteral.escapeBackslashes(text)
+        let markdown = isMarkdown ? text : MarkdownLiteral.escapeLiteralMath(MarkdownLiteral.escapeBackslashes(text))
         let section = DocumentSection(title: info.filename, kind: .body, markdown: markdown)
         return ConverterResult(title: info.filename, sections: [section])
     }

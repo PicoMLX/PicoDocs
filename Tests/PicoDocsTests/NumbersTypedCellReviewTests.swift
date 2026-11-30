@@ -60,7 +60,7 @@ struct NumbersTypedCellReviewTests {
     @Test func numericValuesUseTheirDisplayFormatsWithoutRounding() async throws {
         let result = try await NumbersConverter().convert(Fixture.data("sample", "numbers"), info: StreamInfo(detectedFormat: .numbers))
         let locale = try #require(result.sections.first { $0.sheetName == "Locale_Unicode" })
-        #expect(locale.markdown.contains("| currency\\_usd | $1,234.56 | number | numeric value, USD format | $#,##0.00 |"))
+        #expect(locale.markdown.contains(#"| currency\_usd | $1,234.56 | number | numeric value, USD format | \$#,##0.00 |"#))
         let rows = try #require(result.sections.first { $0.sheetName == "Data_Rows" })
         #expect(rows.markdown.contains("| Hourly Rate | Budget | Completion % |"))
         // Automatic formats keep the stored value; fixed places and percentages apply.

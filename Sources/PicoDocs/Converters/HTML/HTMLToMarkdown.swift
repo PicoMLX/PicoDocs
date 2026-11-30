@@ -248,11 +248,34 @@ enum HTMLToMarkdown {
 
     private static func texBeforeComment(_ line: String) -> Substring {
         let scalars = line.unicodeScalars
-        var escaped = false
-        for index in scalars.indices {
+        let verb = #"\verb"#.unicodeScalars
+        var index = scalars.startIndex
+        while index < scalars.endIndex {
             let scalar = scalars[index]
-            if scalar == "%", !escaped { return line[..<index] }
-            escaped = scalar == "\\" && !escaped
+            if scalar == "%" { return line[..<index] }
+            let next = scalars.index(after: index)
+            if scalar == "\\", next < scalars.endIndex {
+                if scalars[index...].starts(with: verb) {
+                    var delimiter = scalars.index(index, offsetBy: verb.count)
+                    if delimiter < scalars.endIndex, scalars[delimiter] == "*" {
+                        delimiter = scalars.index(after: delimiter)
+                    }
+                    if delimiter < scalars.endIndex {
+                        let marker = scalars[delimiter]
+                        if !marker.properties.isAlphabetic, !marker.properties.isWhitespace {
+                            let body = scalars.index(after: delimiter)
+                            // A verbatim token consumes its delimiter pair.
+                            // An unfinished token cannot be rescanned at every slash in the suffix.
+                            guard let end = scalars[body...].firstIndex(of: marker) else { return line[...] }
+                            index = scalars.index(after: end)
+                            continue
+                        }
+                    }
+                }
+                index = scalars.index(after: next)
+            } else {
+                index = next
+            }
         }
         return line[...]
     }

@@ -177,13 +177,33 @@ enum MarkdownTableCell {
         var index = contentStart
         var bracketDepth = 0
         var destinationEnd = contentStart
+        var groupDepth = 0
+        var commandGroup: Int?
+        var openQuoteGroup = false
         while index < scalars.endIndex {
             let scalar = scalars[index]
             let next = scalars.index(after: index)
-            if scalar == "`" || (!display && CharacterSet.newlines.contains(scalar)) { return nil }
-            if scalar == "\\", next < scalars.endIndex, "$\\[]`".unicodeScalars.contains(scalars[next]) {
+            if !display, CharacterSet.newlines.contains(scalar) { return nil }
+            if scalar == "\\", next < scalars.endIndex, "$\\[]{}`".unicodeScalars.contains(scalars[next]) {
                 index = scalars.index(after: next)
                 continue
+            }
+            if scalar == "`" {
+                // A backtick in a TeX command argument can be a quote. Keep
+                // normal code precedence outside a balanced argument.
+                guard commandGroup != nil else { return nil }
+                openQuoteGroup = true
+            } else if scalar == "{" {
+                groupDepth += 1
+                if commandGroup == nil, followsTeXControlWord(index, from: contentStart, in: scalars) {
+                    commandGroup = groupDepth
+                }
+            } else if scalar == "}", groupDepth > 0 {
+                if commandGroup == groupDepth {
+                    commandGroup = nil
+                    openQuoteGroup = false
+                }
+                groupDepth -= 1
             }
             if index >= destinationEnd {
                 if scalar == "[" { bracketDepth += 1 }
@@ -202,7 +222,7 @@ enum MarkdownTableCell {
             guard scalars.distance(from: close, to: index) == width else { continue }
             // Brackets opened inside the equation are literal. Only reject a
             // would-be math closer buried in a possible link destination.
-            guard close >= destinationEnd else { return nil }
+            guard close >= destinationEnd, !openQuoteGroup else { return nil }
             // Stop at the next matching run even when it opens another span.
             // This avoids searching through repeated malformed spans and prices.
             let beforeClose = scalars[scalars.index(before: close)]
@@ -219,6 +239,24 @@ enum MarkdownTableCell {
             return index
         }
         return nil
+    }
+
+    private static func followsTeXControlWord(_ brace: String.Index, from start: String.Index, in scalars: String.UnicodeScalarView) -> Bool {
+        var index = brace
+        while index > start {
+            let previous = scalars.index(before: index)
+            let letter = scalars[previous]
+            guard letter.isASCII, CharacterSet.letters.contains(letter) else { break }
+            index = previous
+        }
+        guard index < brace else { return false }
+        var escaped = false
+        while index > start {
+            index = scalars.index(before: index)
+            guard scalars[index] == "\\" else { break }
+            escaped.toggle()
+        }
+        return escaped
     }
 
     private static func inlineDestinationEnd(after label: String.Index, in scalars: String.UnicodeScalarView, titles: inout TitleIndex) -> String.Index? {

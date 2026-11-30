@@ -128,14 +128,13 @@ enum OfficeDocumentBlocks {
                !csv.isEmpty || ([.sheet, .table].contains(section.kind) && section.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                 flush()
                 if section.kind == .sheet, let title = section.sheetName ?? section.metadata["sheetName"] ?? section.title, !title.isEmpty {
-                    let escaped = title.map { #"\`*_{}[]<>"#.contains($0) ? "\\" + String($0) : String($0) }.joined()
+                    let escaped = MarkdownLiteral.escapePunctuation(title, characters: #"\`*_{}[]<>$"#)
                     blocks.append(.heading(2, escaped))
                 }
                 let rows = CSVConverter.parseCSV(csv).map { row in
                     row.map { cell in
-                        MarkdownBlockParser.normalizedLineEndings(cell).map {
-                            #"\`*_{}[]<>"#.contains($0) ? "\\" + String($0) : String($0)
-                        }.joined().replacingOccurrences(of: "\n", with: "<br>")
+                        MarkdownLiteral.escapePunctuation(MarkdownBlockParser.normalizedLineEndings(cell), characters: #"\`*_{}[]<>$"#)
+                            .replacingOccurrences(of: "\n", with: "<br>")
                     }
                 }
                 if !rows.isEmpty { blocks.append(.table(rows)) }
@@ -154,7 +153,7 @@ enum OfficeDocumentBlocks {
                     return false
                 } ?? false
                 if !alreadyPresent {
-                    let escaped = normalized.map { #"\`*_{}[]<>"#.contains($0) ? "\\" + String($0) : String($0) }.joined()
+                    let escaped = MarkdownLiteral.escapePunctuation(normalized, characters: #"\`*_{}[]<>$"#)
                     blocks.append(.heading(2, escaped))
                 }
                 blocks += parsed

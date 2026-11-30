@@ -94,7 +94,7 @@ public struct PagesConverter: DocumentConverter {
                 case .text(let raw):
                     let cleaned = Self.normalize(raw, preservingLeadingIndent: raw.hasPrefix("  "))
                     if !cleaned.isEmpty {
-                        sections.append(DocumentSection(kind: .body, markdown: cleaned, sourcePath: "Index/Document.iwa"))
+                        sections.append(DocumentSection(kind: .body, markdown: MarkdownLiteral.escapeLiteralMath(cleaned), sourcePath: "Index/Document.iwa"))
                     }
                 case .table(let markdown):
                     sections.append(DocumentSection(kind: .table, markdown: markdown, sourcePath: "Index/Tables"))
@@ -119,7 +119,7 @@ public struct PagesConverter: DocumentConverter {
             }
             let cleaned = Self.normalize(bodyText)
             if !cleaned.isEmpty {
-                sections.append(DocumentSection(kind: .body, markdown: cleaned, sourcePath: "Index/Document.iwa"))
+                sections.append(DocumentSection(kind: .body, markdown: MarkdownLiteral.escapeLiteralMath(cleaned), sourcePath: "Index/Document.iwa"))
             }
             for markdown in IWATable.markdownTables(from: allStreams, objectBudget: objectBudget, prepared: prepared) {
                 sections.append(DocumentSection(kind: .table, markdown: markdown, sourcePath: "Index/Tables"))

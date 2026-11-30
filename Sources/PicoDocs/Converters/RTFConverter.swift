@@ -434,7 +434,7 @@ public struct RTFConverter: DocumentConverter {
         let structure = nativeParagraphs.map { renderRuns($0) }.joined(separator: "\n\n")
         let escapes = MarkdownLiteral.escapeProjection(source, boundaries: boundaries, structuralText: structure)
         var offset = 0
-        return nativeParagraphs.map { paragraph in
+        let rendered = nativeParagraphs.map { paragraph in
             let escapedRuns = paragraph.map { run in
                 var escapedRun = run
                 var units: [UInt16] = []
@@ -450,6 +450,7 @@ public struct RTFConverter: DocumentConverter {
             offset += 2
             return renderRuns(escapedRuns)
         }.joined(separator: "\n\n")
+        return MarkdownLiteral.escapeLiteralMath(rendered)
     }
 
     private static func renderRuns(_ runs: [Run]) -> String {
