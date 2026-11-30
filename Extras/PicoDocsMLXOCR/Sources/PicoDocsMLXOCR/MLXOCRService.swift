@@ -44,7 +44,7 @@ public struct MLXOCRService: OCRService {
         }
     }
 
-    private let cache: ModelCache
+    private let cache: ModelCache<ModelContainer>
     private static let executor = InferenceExecutor()
     private static let maximumOutputBytes = 128 * 1024
 
@@ -54,12 +54,25 @@ public struct MLXOCRService: OCRService {
         revision: String = "8b51c20e64c1dec96c34b6c09cadf191c9bbb510",
         quantization: Quantization = .fourBit
     ) {
-        cache = ModelCache(source: .hub(modelID: modelID, revision: revision, quantization: quantization))
+        self.init(source: .hub(modelID: modelID, revision: revision, quantization: quantization))
     }
 
     /// Load an existing local checkpoint without contacting the Hub.
     public init(modelDirectory: URL) {
-        cache = ModelCache(source: .directory(modelDirectory))
+        self.init(source: .directory(modelDirectory))
+    }
+
+    private init(source: Source) {
+        cache = ModelCache {
+            let directory = try await source.directory()
+            guard directory.isFileURL,
+                  FileManager.default.fileExists(atPath: directory.appending(component: "config.json").path) else {
+                throw Failure.invalidModelDirectory
+            }
+            return try await VLMModelFactory.shared.loadContainer(
+                from: directory, using: #huggingFaceTokenizerLoader()
+            )
+        }
     }
 
     /// LightOnOCR selects the language from the input image.
@@ -96,40 +109,81 @@ public struct MLXOCRService: OCRService {
     static let prompt: [MLXLMCommon.Message] = [["role": "user", "content": [["type": "image"]]]]
 
     static func plainText(_ output: String) throws -> String {
-        let section = ConverterResult(sections: [.init(markdown: output)])
-        let rendered = try DocumentRenderer.render(section, to: .plaintext)
-        guard rendered.contains("<") else { return rendered.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let document = try SwiftSoup.parseBodyFragment(rendered)
-        try document.select("script,style,think").remove()
-        return try document.text()
+        let cleaned = try flattenModelHTML(output)
+        let section = ConverterResult(sections: [.init(markdown: cleaned)])
+        return try DocumentRenderer.render(section, to: .plaintext).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private actor ModelCache {
-        let source: Source
-        var loaded: ModelContainer?
-        var loading: Task<ModelContainer, any Error>?
-
-        init(source: Source) { self.source = source }
-
-        func model() async throws -> ModelContainer {
-            if let loaded { return loaded }
-            if let loading { return try await loading.value }
-
-            let task = Task {
-                let directory = try await source.directory()
-                guard directory.isFileURL,
-                      FileManager.default.fileExists(atPath: directory.appending(component: "config.json").path) else {
-                    throw Failure.invalidModelDirectory
-                }
-                return try await VLMModelFactory.shared.loadContainer(
-                    from: directory, using: #huggingFaceTokenizerLoader()
-                )
+    // Consume code spans and fences before identifying the model's actual HTML
+    // fragments. Unrecognized angle-bracket text goes to the Markdown renderer.
+    private static func flattenModelHTML(_ output: String) throws -> String {
+        let pattern = #"(?ims)^ {0,3}(?<fence>`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\k<fence>[`~]*[ \t]*$|\z)|(?<!`)(?<ticks>`+)(?!`).*?(?<!`)\k<ticks>(?!`)|<(?<tag>table|script|style|think)\b[^>]*>.*?</\k<tag>\s*>"#
+        let regex = try NSRegularExpression(pattern: pattern)
+        var cursor = output.startIndex
+        var cleaned = ""
+        for match in regex.matches(in: output, range: NSRange(output.startIndex..., in: output)) {
+            guard let tag = Range(match.range(withName: "tag"), in: output),
+                  let span = Range(match.range, in: output) else { continue }
+            cleaned += output[cursor..<span.lowerBound]
+            if output[tag].lowercased() == "table" {
+                let document = try SwiftSoup.parseBodyFragment(String(output[span]))
+                try document.select("script,style,think").remove()
+                cleaned += try document.text()
+            } else {
+                cleaned += " "
             }
-            loading = task
-            defer { loading = nil }
-            let container = try await task.value
-            loaded = container
-            return container
+            cursor = span.upperBound
+        }
+        return cleaned + output[cursor...]
+    }
+
+    actor ModelCache<Model: Sendable> {
+        private let load: @Sendable () async throws -> Model
+        private var loaded: Model?
+        private var isLoading = false
+        private var waiters: [UUID: CheckedContinuation<Model, any Error>] = [:]
+
+        init(load: @escaping @Sendable () async throws -> Model) { self.load = load }
+
+        func model() async throws -> Model {
+            try Task.checkCancellation()
+            if let loaded { return loaded }
+
+            let id = UUID()
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    guard !Task.isCancelled else {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    waiters[id] = continuation
+                    if !isLoading {
+                        isLoading = true
+                        Task { await finishLoad() }
+                    }
+                }
+            } onCancel: {
+                Task { await self.cancelWaiter(id) }
+            }
+        }
+
+        private func finishLoad() async {
+            let result: Result<Model, any Error>
+            do {
+                let model = try await load()
+                loaded = model
+                result = .success(model)
+            } catch {
+                result = .failure(error)
+            }
+            isLoading = false
+            let waiting = waiters.values
+            waiters.removeAll()
+            for continuation in waiting { continuation.resume(with: result) }
+        }
+
+        private func cancelWaiter(_ id: UUID) {
+            waiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
         }
     }
 

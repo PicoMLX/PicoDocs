@@ -20,6 +20,49 @@ struct MLXOCRServiceTests {
         #expect(try MLXOCRService.plainText(table) == "Quantity 2")
     }
 
+    @Test func literalMarkupSurvivesInlineAndFencedCode() throws {
+        #expect(try MLXOCRService.plainText("ID `<account>` and <limit>") == "ID <account> and <limit>")
+        for fence in ["```html", "~~~html"] {
+            let closing = String(fence.prefix(3))
+            let output = "\(fence)\n<script>literal</script>\n\(closing)\n\n<script>discard</script>"
+            let text = try MLXOCRService.plainText(output)
+            #expect(text.contains("<script>literal</script>"))
+            #expect(!text.contains("discard"))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cancellingOneRequestDoesNotStopTheSharedModelLoad() async throws {
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (release, finish) = AsyncStream<Void>.makeStream()
+        defer {
+            signal.finish()
+            finish.finish()
+        }
+        let counter = LoadCounter()
+        let cache = MLXOCRService.ModelCache {
+            await counter.increment()
+            signal.yield(())
+            for await _ in release { return 42 }
+            throw CancellationError()
+        }
+
+        let first = Task { try await cache.model() }
+        var starts = started.makeAsyncIterator()
+        await starts.next()
+        let other = Task { try await cache.model() }
+        first.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await first.value }
+        finish.yield(())
+        #expect(try await other.value == 42)
+        #expect(await counter.count == 1)
+    }
+
+    private actor LoadCounter {
+        private(set) var count = 0
+        func increment() { count += 1 }
+    }
+
     @Test func missingLocalModelFailsBeforeInference() async throws {
         let root = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
         let service = MLXOCRService(modelDirectory: root)
