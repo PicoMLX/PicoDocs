@@ -1,6 +1,6 @@
 #if !canImport(UniformTypeIdentifiers)
 /// A format hint used on platforms without the system UTI registry.
-/// Filename and MIME lookups defer to PicoDocs' content detector.
+/// Filename lookups defer to PicoDocs' content detector. MIME lookups cover known document types.
 public struct UTType: Hashable, Sendable {
     public let identifier: String
     private let ancestors: Set<String>
@@ -10,8 +10,47 @@ public struct UTType: Hashable, Sendable {
     }
 
     public init?(filenameExtension _: String) { return nil }
-    public init?(mimeType _: String) { return nil }
-    public var preferredMIMEType: String? { nil }
+
+    public init?(mimeType: String) {
+        let mime = mimeType.lowercased()
+        switch mime {
+        case "text/rtf": self = .rtf
+        case "text/xml": self = .xml
+        default:
+            guard let type = Self.typesByMIME[mime] else { return nil }
+            self = type
+        }
+    }
+
+    public var preferredMIMEType: String? { Self.preferredMIMETypes[self] }
+
+    private static let typesByMIME: [String: UTType] = [
+        "application/octet-stream": .data,
+        "application/zip": .zip,
+        "application/epub+zip": .epub,
+        "application/pdf": .pdf,
+        "text/plain": .plainText,
+        "application/rtf": .rtf,
+        "application/xml": .xml,
+        "text/html": .html,
+        "application/xhtml+xml": .xhtml,
+        "application/json": .json,
+        "text/csv": .commaSeparatedText,
+        "application/msword": .doc,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": .docx,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": .xlsx,
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation": .pptx,
+        "application/vnd.apple.pages": .pages,
+        "application/x-iwork-pages-sffpages": .pagesSingleFile,
+        "application/vnd.apple.keynote": .keynote,
+        "application/x-iwork-keynote-sffkey": .keynoteSingleFile,
+        "application/vnd.apple.numbers": .numbers,
+        "application/x-iwork-numbers-sffnumbers": .numbersSingleFile,
+    ]
+
+    private static let preferredMIMETypes = Dictionary(
+        uniqueKeysWithValues: typesByMIME.map { ($0.value, $0.key) }
+    )
 
     public func conforms(to type: UTType) -> Bool {
         identifier == type.identifier || ancestors.contains(type.identifier)

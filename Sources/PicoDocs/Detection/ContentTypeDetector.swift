@@ -346,6 +346,8 @@ public enum ContentTypeDetector {
             if ut.conforms(to: .commaSeparatedText) { return .csv }
             if ut.conforms(to: .json) { return .json }
         }
+        // The system MIME lookup can return a broader delimited-text type.
+        if baseMIME(info.mimeType) == "text/csv" { return .csv }
         switch info.fileExtension?.lowercased() {
         case "rtf": return .rtf
         case "html", "htm", "xhtml": return .html
