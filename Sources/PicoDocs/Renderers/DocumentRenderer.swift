@@ -795,18 +795,20 @@ public enum DocumentRenderer {
 
     private struct InlineLink { let label: String; let url: String; let isImage: Bool; var imageSource: String? = nil }
 
-    /// Replaces inline code spans with placeholders so the link/emphasis passes
-    /// don't rewrite Markdown metacharacters inside code.
+    /// Protects inline code and TeX from Markdown escape and emphasis passes.
     private static func extractCodeSpans(_ text: String) -> (text: String, spans: [String]) {
         var spans: [String] = []
+        func placeholder(for literal: String) -> String {
+            spans.append(literal)
+            return "\(codeOpen)\(spans.count - 1)\(codeClose)"
+        }
         let result = MarkdownTableCell.mapCodeSpans(protectInlineSentinels(text), keepDelimiters: false, code: { raw in
             var content = raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
             if content.hasPrefix(" "), content.hasSuffix(" "), content.contains(where: { $0 != " " }) {
                 content = String(content.dropFirst().dropLast())
             }
-            spans.append(content)
-            return "\(codeOpen)\(spans.count - 1)\(codeClose)"
-        }, plain: { $0 })
+            return placeholder(for: content)
+        }, math: placeholder, plain: { $0 })
         return (result, spans)
     }
 
@@ -1127,7 +1129,7 @@ public enum DocumentRenderer {
         return output + ns.substring(from: offset)
     }
 
-    private static let escapableMarkdownScalars = Set(#"\`*_{}[]<>()#+-.!|&~"#.unicodeScalars)
+    private static let escapableMarkdownScalars = Set(#"\`*_{}[]<>()#+-.!|&~$"#.unicodeScalars)
 
     static func boundedProtectEscapes(_ text: String, maximumBytes: Int = 64 * 1024 * 1024) throws -> String {
         let scalars = text.unicodeScalars

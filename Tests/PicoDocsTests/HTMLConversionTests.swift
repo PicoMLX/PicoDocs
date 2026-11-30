@@ -9,6 +9,7 @@
 
 import Foundation
 import Testing
+import ZIPFoundation
 @testable import PicoDocs
 
 @Suite("HTML to Markdown")
@@ -91,6 +92,7 @@ struct HTMLConversionTests {
           </mjx-assistive-mml>
         </mjx-container>
         <p><math><semantics><mrow><mi>a</mi><mo>≤</mo><mn>2</mn></mrow><annotation>semantics copy</annotation></semantics></math></p>
+        <p><math><mrow><semantics><mi>x</mi><annotation encoding="application/x-tex">x</annotation></semantics><mo>+</mo><mi>y</mi></mrow></math></p>
         </body></html>
         """#)
         #expect(markdown.contains("Answer $x^2$."))
@@ -100,6 +102,55 @@ struct HTMLConversionTests {
         #expect(!markdown.contains("secondary"))
         #expect(!markdown.contains("visual copy"))
         #expect(!markdown.contains("semantics copy"))
+        #expect(markdown.hasSuffix("x+y"))
+    }
+
+    @Test("TeX syntax remains literal in text, HTML, and Office exports", arguments: [true, false])
+    func mathTeXExports(_ enhanceReadability: Bool) async throws {
+        let inline = #"$\{x\}$"#
+        let display = #"$$\begin{matrix} a & b \\ c & d \end{matrix}$$"#
+        let source = #"""
+        <article>
+        <p>A substantial lead paragraph identifies the article for Readability. It keeps enough surrounding prose to
+        make the equation part of the selected article and verifies the relationship between inline and display math.</p>
+        <p>Inline <math alttext="\{x\}"><mi>x</mi></math> before the matrix.</p>
+        <math display="block"><semantics><mi>matrix</mi><annotation encoding="application/x-tex">\begin{matrix} a &amp; b \\ c &amp; d \end{matrix}</annotation></semantics></math>
+        </article>
+        """#
+        let result = try await PicoDocsEngine.convert(
+            data: Data(source.utf8), filename: "equations.html", enhanceReadability: enhanceReadability
+        )
+        let plaintext = try DocumentRenderer.render(result, to: .plaintext)
+        let html = try DocumentRenderer.render(result, to: .html)
+        for formula in [inline, display] {
+            #expect(result.markdown().contains(formula))
+            #expect(plaintext.contains(formula))
+            #expect(html.contains(formula.replacingOccurrences(of: "&", with: "&amp;")))
+        }
+        for (format, path) in [(ExportableFileType.docx, "word/document.xml"), (.pptx, "ppt/slides/slide1.xml")] {
+            let data = try PicoDocsEngine.write(result, to: format)
+            let archive = try Archive(data: data, accessMode: .read)
+            let bytes = try ZIPEntryReader.read(archive, path: path)
+            let xml = String(decoding: try #require(bytes), as: UTF8.self)
+            #expect(xml.contains(inline))
+            #expect(xml.contains(display.replacingOccurrences(of: "&", with: "&amp;")))
+        }
+    }
+
+    @Test("Prices and escaped dollars stay distinct from math")
+    func dollarsOutsideMath() async throws {
+        let imported = try await fullBodyMarkdown("<p>The literal $rate$ is a placeholder.</p>")
+        #expect(imported == #"The literal \$rate\$ is a placeholder."#)
+        let destination = "https://quotes.example/$usd$"
+        let markdown = #"Prices **$20** and **$35**. Escaped \$fee. Code `$\{x\}$`. [Quotes]("# + destination + ")."
+        let result = ConverterResult(sections: [.init(markdown: markdown)])
+        let html = try DocumentRenderer.render(result, to: .html)
+        #expect(html.contains("Prices <strong>$20</strong> and <strong>$35</strong>. Escaped $fee."))
+        #expect(html.contains(#"<code>$\{x\}$</code>"#))
+        #expect(html.contains("<a href=\"\(destination)\">Quotes</a>"))
+        let inlines = MarkdownInlineParser.parse(markdown)
+        #expect(inlines.plainText == #"Prices $20 and $35. Escaped $fee. Code $\{x\}$. Quotes."#)
+        #expect(inlines.contains(.link(label: [.text("Quotes")], destination: destination)))
     }
 
     @Test("Tables render as Markdown pipe tables")

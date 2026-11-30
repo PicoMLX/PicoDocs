@@ -212,8 +212,15 @@ enum HTMLToMarkdown {
     }
 
     private static func mathContent(_ math: Element) -> (text: String, isTeX: Bool) {
-        let annotation = try? math.select(#"annotation[encoding="application/x-tex"]"#).first()?.text(trimAndNormaliseWhitespace: false)
-        for alternative in [annotation ?? "", (try? math.attr("alttext")) ?? ""] {
+        // A nested semantics element may annotate just one subexpression.
+        let children = math.children().array()
+        let annotation = children.count == 1 && children[0].tagName() == "semantics"
+            ? children[0].children().first {
+                $0.tagName() == "annotation" && (try? $0.attr("encoding")) == "application/x-tex"
+            }
+            : nil
+        let annotatedTeX = try? annotation?.text(trimAndNormaliseWhitespace: false)
+        for alternative in [annotatedTeX ?? "", (try? math.attr("alttext")) ?? ""] {
             let tex = alternative.trimmingCharacters(in: .whitespacesAndNewlines)
             if !tex.isEmpty { return (tex, true) }
         }
@@ -239,7 +246,7 @@ enum HTMLToMarkdown {
 
     private static func escapeLiteral(_ text: String, blockSyntax: Bool) -> String {
         let punctuation = blockSyntax ? #"\`*_{}[]<>()#+-.!|"# : #"\`*_{}[]<>"#
-        return MarkdownLiteral.escapePunctuation(text, characters: punctuation)
+        return MarkdownLiteral.escapePunctuation(text, characters: punctuation + "$")
     }
 
     /// Cell content already carries canonical inline escapes. Add only missing

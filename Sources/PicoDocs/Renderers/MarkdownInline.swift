@@ -94,6 +94,7 @@ enum MarkdownInlineParser {
     /// for `*`/`**`/`***` emphasis.
     static func parse(_ text: String, depth: Int = 0, tableCell: Bool = false, metrics: ParseMetrics? = nil) -> [MarkdownInline] {
         guard depth < 64 else { return [.text(text)] }
+        let text = MarkdownTableCell.protectMathAsCode(text)
         // Plain paragraphs need no character/index tables or delimiter state.
         let syntax: Set<Unicode.Scalar> = ["\\", "`", "[", "*", "_", "\n", "<", "\u{E020}"]
         if !text.unicodeScalars.contains(where: { syntax.contains($0) }) {
