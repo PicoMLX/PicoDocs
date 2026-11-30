@@ -19,9 +19,9 @@ import Vision
 /// Stateless and `Sendable`. The recognition call is synchronous and
 /// CPU-intensive (Vision offers no async variant on the platforms PicoDocs
 /// targets — the async `RecognizeTextRequest` is iOS 18 / macOS 15, past our
-/// deployment floor), so callers run it via `runOffCooperativePool` to keep the
+/// deployment floor), so this service uses `runOffCooperativePool` to keep the
 /// blocking work off the Swift concurrency cooperative thread pool.
-struct VisionOCRService: Sendable {
+struct VisionOCRService: OCRService {
 
     /// Discretizes Vision's normalized (0...1) y-coordinate into fixed rows so
     /// observations on the same visual line group together. Also the minimum y
@@ -30,7 +30,7 @@ struct VisionOCRService: Sendable {
 
     /// Recognized text as lines in natural reading order (top-to-bottom, then
     /// left-to-right). Empty when the image holds no legible text.
-    func recognizeLines(in image: CGImage, languages: [String]? = nil) throws -> [String] {
+    private func recognizeLines(in image: CGImage, languages: [String]?) throws -> [String] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
@@ -72,13 +72,17 @@ struct VisionOCRService: Sendable {
     }
 
     /// Recognized text as a single newline-joined string (see `recognizeLines`).
-    func recognizeText(in image: CGImage, languages: [String]? = nil) throws -> String {
-        try recognizeLines(in: image, languages: languages).joined(separator: "\n")
+    func recognizeText(in image: CGImage, languages: [String]?) async throws -> String {
+        try Task.checkCancellation()
+        let text = try await Self.runOffCooperativePool {
+            try recognizeLines(in: image, languages: languages).joined(separator: "\n")
+        }
+        try Task.checkCancellation()
+        return text
     }
 
-    /// Runs synchronous, CPU-bound OCR work (image decode / page rasterization +
-    /// Vision recognition) on a background dispatch queue, bridged back via a
-    /// checked continuation.
+    /// Runs synchronous image decoding, PDF rasterization or Vision recognition
+    /// on a background dispatch queue, bridged back via a checked continuation.
     ///
     /// `VNImageRequestHandler.perform` is synchronous and can run for hundreds of
     /// ms to seconds. Calling it directly from an `async` converter would occupy

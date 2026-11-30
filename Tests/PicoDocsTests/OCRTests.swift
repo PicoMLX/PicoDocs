@@ -90,6 +90,20 @@ struct OCRTests {
         #expect(result.sections.first?.metadata["extractionMethod"] == "vision-ocr")
     }
 
+    private struct StubOCR: OCRService {
+        func recognizeText(in image: CGImage, languages: [String]?) async throws -> String {
+            "Text from the injected service"
+        }
+    }
+
+    @Test func imageUsesInjectedOCRService() async throws {
+        let png = Self.pngData(Self.makeTextImage("Source bitmap text"))
+        let registry = DocumentConverterRegistry().registering(ImageOCRConverter(ocr: StubOCR()))
+        let result = try await PicoDocsEngine.convert(data: png, filename: "scan.png", registry: registry)
+        #expect(result.sections.map(\.markdown) == ["Text from the injected service"])
+        #expect(result.sections.first?.metadata["extractionMethod"] == "ocr")
+    }
+
     @Test("Image input with OCR disabled surfaces as unsupported")
     func imageOCRDisabled() async throws {
         let png = Self.pngData(Self.makeTextImage("Hello Vision World"))
@@ -121,6 +135,14 @@ struct OCRTests {
         #expect(md.localizedCaseInsensitiveContains("Invoice"))
         #expect(md.localizedCaseInsensitiveContains("Page"))
         #expect(result.sections.contains { $0.metadata["extractionMethod"] == "vision-ocr" })
+    }
+
+    @Test func imageOnlyPDFUsesInjectedOCRService() async throws {
+        let pdf = Self.imageOnlyPDF(Self.makeTextImage("Source bitmap text"))
+        let registry = DocumentConverterRegistry().registering(PDFConverter(ocr: StubOCR()))
+        let result = try await PicoDocsEngine.convert(data: pdf, filename: "scan.pdf", registry: registry)
+        #expect(result.sections.map(\.markdown) == ["Text from the injected service"])
+        #expect(result.sections.first?.metadata["extractionMethod"] == "ocr")
     }
 
     @Test("Image-only PDF with OCR disabled yields no text")
