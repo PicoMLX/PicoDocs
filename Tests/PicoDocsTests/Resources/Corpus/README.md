@@ -12,6 +12,9 @@ These fixtures and reference outputs come from the upstream commits below. `Corp
 | `poi/CustomXMLMappings.xlsx` | `test-data/spreadsheet/CustomXMLMappings.xlsx` | Unrelated custom XML relationship |
 | `poi/59746_NoRowNums.xlsx` | `test-data/spreadsheet/59746_NoRowNums.xlsx` | Implicit row and cell coordinates |
 | `poi/InlineString.xlsx` | `test-data/spreadsheet/InlineString.xlsx` | Rich inline strings and implicit cell coordinates |
+| `poi/56511.xlsx` | `test-data/spreadsheet/56511.xlsx` | Plain and multi-run shared strings |
+| `poi/sample-beta.xlsx` | `test-data/spreadsheet/sample-beta.xlsx` | Legacy Office 2007 beta shared-string items |
+| `poi/poc-shared-strings.xlsx` | `test-data/spreadsheet/poc-shared-strings.xlsx` | Rejects an oversized shared-string item |
 | `tika/testEPUB.epub` | `tika-parser-miscoffice-module` test documents | Chapter spine order, headings, and lists |
 | `readability/dev418.html` | `test/test-pages/dev418/source.html` | Article and section headings |
 
