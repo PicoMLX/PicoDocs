@@ -2,3 +2,5 @@
 Resources/Corpus/** -text
 # Spaces at the ends of quoted CSV field lines are data.
 Resources/Corpus/csv-spectrum/*.csv whitespace=-blank-at-eol
+# The pinned Mozilla fixture includes trailing spaces on its body line.
+Resources/Corpus/readability/lazy-image-3.html whitespace=-blank-at-eol
