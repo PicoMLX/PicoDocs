@@ -153,6 +153,40 @@ struct HTMLConversionTests {
         #expect(inlines.contains(.link(label: [.text("Quotes")], destination: destination)))
     }
 
+    @Test("Math does not replace adjacent Office code spans or link destinations")
+    func mathWithAdjacentCodeAndLinks() throws {
+        let inlines = MarkdownInlineParser.parse("$x$`foo`$y$")
+        #expect(inlines == [.code("$x$"), .code("foo"), .code("$y$")])
+
+        let destination = "https://quotes.example/$usd$"
+        for target in [destination + " \"Rates\"", "  " + destination, " <\(destination)> 'Rates'"] {
+            let inlines = MarkdownInlineParser.parse("[Quotes](\(target)) and $x$")
+            #expect(inlines.contains(.link(label: [.text("Quotes")], destination: destination)))
+            #expect(inlines.last == .code("$x$"))
+        }
+    }
+
+    @Test("Table escapes protect pipe structure and round-trip literal TeX")
+    func mathInTableCells() async throws {
+        let html = #"<table><tr><th>Pipe</th><th>TeX command</th></tr><tr><td><math alttext="a|b"><mi>a</mi></math></td><td><math alttext="a\|b"><mi>a</mi></math></td></tr></table>"#
+        let result = try await PicoDocsEngine.convert(
+            data: Data(html.utf8), filename: "equations.html", enhanceReadability: false
+        )
+        #expect(result.markdown().contains(#"| $a\|b$ | $a\\\|b$ |"#))
+        for format in [ExportFileType.html, .plaintext] {
+            let rendered = try DocumentRenderer.render(result, to: format)
+            #expect(rendered.contains("$a|b$"))
+            #expect(rendered.contains(#"$a\|b$"#))
+            #expect(!rendered.contains(#"$a\\\|b$"#))
+        }
+        let data = try PicoDocsEngine.write(result, to: .docx)
+        let archive = try Archive(data: data, accessMode: .read)
+        let bytes = try ZIPEntryReader.read(archive, path: "word/document.xml")
+        let xml = String(decoding: try #require(bytes), as: UTF8.self)
+        #expect(xml.contains("$a|b$"))
+        #expect(xml.contains(#"$a\|b$"#))
+    }
+
     @Test("Tables render as Markdown pipe tables")
     func tables() async throws {
         let md = try await fullBodyMarkdown(

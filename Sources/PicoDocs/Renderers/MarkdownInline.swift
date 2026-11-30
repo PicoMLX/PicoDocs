@@ -78,7 +78,7 @@ enum MarkdownInlineParser {
             let lower = stringIndex(range.lowerBound)
             return text.utf8.distance(from: lower, to: stringIndex(range.upperBound))
         }
-        private func stringIndex(_ position: Int) -> String.Index {
+        func stringIndex(_ position: Int) -> String.Index {
             guard position < endIndex else { return text.endIndex }
             _ = self[position]
             return cursor
@@ -94,9 +94,8 @@ enum MarkdownInlineParser {
     /// for `*`/`**`/`***` emphasis.
     static func parse(_ text: String, depth: Int = 0, tableCell: Bool = false, metrics: ParseMetrics? = nil) -> [MarkdownInline] {
         guard depth < 64 else { return [.text(text)] }
-        let text = MarkdownTableCell.protectMathAsCode(text)
         // Plain paragraphs need no character/index tables or delimiter state.
-        let syntax: Set<Unicode.Scalar> = ["\\", "`", "[", "*", "_", "\n", "<", "\u{E020}"]
+        let syntax: Set<Unicode.Scalar> = ["\\", "`", "$", "[", "*", "_", "\n", "<", "\u{E020}"]
         if !text.unicodeScalars.contains(where: { syntax.contains($0) }) {
             return text.isEmpty ? [] : [.text(text)]
         }
@@ -171,18 +170,32 @@ enum MarkdownInlineParser {
             if let close = lastTick[tick.length] { nextTicks[tick.start] = (close, tick.length) }
             lastTick[tick.length] = tick.start
         }
-        // Balance labels once, ignoring escaped brackets and complete code spans.
+        // Balance labels once, ignoring escaped brackets and opaque code and math spans.
         var labelCloses: [Int: Int] = [:]
         var labels: [(open: Int, firstLinkEnd: Int?)] = []
         var deactivatedLinks: Set<Int> = []
+        var mathEnds: [Int: Int] = [:]
+        var destinationEnd = 0
         scan = 0
         while scan < chars.count {
             if chars[scan] == "\\", scan + 1 < chars.count, punctuation.contains(chars[scan + 1]) { scan += 2; continue }
             if chars[scan] == "`", let (close, length) = nextTicks[scan] { scan = close + length; continue }
+            if chars[scan] == "$", scan >= destinationEnd {
+                let opener = scan
+                repeat { scan += 1 } while scan < chars.endIndex && chars[scan] == "$"
+                let width = scan - opener
+                let contentStart = chars.stringIndex(scan)
+                if width <= 2, let end = MarkdownTableCell.mathSpanEnd(contentStart: contentStart, width: width, in: text.unicodeScalars) {
+                    scan += text.distance(from: contentStart, to: end)
+                    mathEnds[opener] = scan
+                }
+                continue
+            }
             if chars[scan] == "[" { labels.append((scan, nil)) }
             else if chars[scan] == "]", let label = labels.popLast() {
                 labelCloses[label.open] = scan
                 let candidate = linkDestination(chars, labelEnd: scan, parenCloses: parenCloses, nextAngle: nextAngle)
+                if let candidate { destinationEnd = max(destinationEnd, candidate.next) }
                 let image = label.open > 0 && chars[label.open - 1] == "!" && !isEscapedDelimiter(at: label.open - 1)
                 let footnote = candidate == nil && label.open + 2 < scan && chars[label.open + 1] == "^"
                 let containsLink = label.firstLinkEnd.map { $0 <= scan } ?? false
@@ -208,6 +221,11 @@ enum MarkdownInlineParser {
         }
         while i < chars.count {
             let c = chars[i]
+            if let end = mathEnds[i] {
+                append(.code(String(text[chars.stringIndex(i)..<chars.stringIndex(end)])))
+                i = end
+                continue
+            }
             if c == "\u{E020}" { append(.text(String(c))); i += 1; continue }
 
             if c == "\\", i + 1 < chars.count, punctuation.contains(chars[i + 1]) {
@@ -300,7 +318,7 @@ enum MarkdownInlineParser {
     /// remains. A late syntax marker falls back to the structured parser.
     private static func escapeOnlyText(_ text: String) -> String? {
         let scalars = text.unicodeScalars
-        let syntax: Set<Unicode.Scalar> = ["`", "[", "*", "_", "\n", "<", "\u{E020}"]
+        let syntax: Set<Unicode.Scalar> = ["`", "$", "[", "*", "_", "\n", "<", "\u{E020}"]
         let escapable = Set(punctuation.unicodeScalars)
         var output = "", index = scalars.startIndex
         while index < scalars.endIndex {

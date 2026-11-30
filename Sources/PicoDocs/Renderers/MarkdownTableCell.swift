@@ -18,7 +18,7 @@ enum MarkdownTableCell {
 
     static func decodeBreaks(_ text: String, breakText: String = "\n") -> String {
         var brackets = 0, destinationDepth = 0, angleDestination = false
-        return mapCodeSpans(text, code: { codePipes($0, encoding: false) }, plain: { plain in
+        return mapCodeSpans(text, code: { codePipes($0, encoding: false) }, math: { codePipes($0, encoding: false) }, plain: { plain in
             var output = "", index = plain.startIndex
             while index < plain.endIndex {
                 let character = plain[index]
@@ -159,7 +159,7 @@ enum MarkdownTableCell {
         return output + plain(String(text[plainStart...]))
     }
 
-    private static func mathSpanEnd(contentStart: String.Index, width: Int, in scalars: String.UnicodeScalarView) -> String.Index? {
+    static func mathSpanEnd(contentStart: String.Index, width: Int, in scalars: String.UnicodeScalarView) -> String.Index? {
         guard contentStart < scalars.endIndex, !scalars[contentStart].properties.isWhitespace else { return nil }
         var index = contentStart
         while index < scalars.endIndex {
@@ -188,6 +188,7 @@ enum MarkdownTableCell {
         var index = scalars.index(after: label)
         guard index < scalars.endIndex, scalars[index] == "(" else { return nil }
         index = scalars.index(after: index)
+        while index < scalars.endIndex, scalars[index].properties.isWhitespace { index = scalars.index(after: index) }
         guard index < scalars.endIndex else { return nil }
         let angle = scalars[index] == "<"
         if angle { index = scalars.index(after: index) }
@@ -195,15 +196,19 @@ enum MarkdownTableCell {
         while index < scalars.endIndex {
             let scalar = scalars[index]
             index = scalars.index(after: index)
-            if CharacterSet.newlines.contains(scalar) || (!angle && scalar.properties.isWhitespace) { return nil }
+            if CharacterSet.newlines.contains(scalar) { return nil }
             if scalar == "\\", index < scalars.endIndex {
                 index = scalars.index(after: index)
                 continue
             }
             if angle {
-                if scalar == ">" { return index < scalars.endIndex && scalars[index] == ")" ? index : nil }
+                if scalar == ">" { return inlineDestinationTail(from: index, in: scalars) }
                 if scalar == "<" { return nil }
                 continue
+            }
+            if scalar.properties.isWhitespace {
+                guard depth == 1 else { return nil }
+                return inlineDestinationTail(from: index, in: scalars)
             }
             switch scalar {
             case "(": depth += 1
@@ -218,24 +223,32 @@ enum MarkdownTableCell {
         return nil
     }
 
-    static func protectMathAsCode(_ text: String) -> String {
-        guard text.unicodeScalars.contains("$") else { return text }
-        return mapCodeSpans(text, code: { $0 }, math: { expression in
-            var longest = 0, run = 0
-            for scalar in expression.unicodeScalars {
-                run = scalar == "`" ? run + 1 : 0
-                longest = max(longest, run)
+    private static func inlineDestinationTail(from start: String.Index, in scalars: String.UnicodeScalarView) -> String.Index? {
+        var index = start
+        while index < scalars.endIndex, scalars[index].properties.isWhitespace { index = scalars.index(after: index) }
+        guard index < scalars.endIndex else { return nil }
+        if scalars[index] == ")" { return index }
+        let title = scalars[index]
+        guard "\"'(".unicodeScalars.contains(title) else { return nil }
+        let closing: Unicode.Scalar = title == "(" ? ")" : title
+        index = scalars.index(after: index)
+        while index < scalars.endIndex {
+            let scalar = scalars[index]
+            index = scalars.index(after: index)
+            if CharacterSet.newlines.contains(scalar) { return nil }
+            if scalar == closing {
+                while index < scalars.endIndex, scalars[index].properties.isWhitespace { index = scalars.index(after: index) }
+                return index < scalars.endIndex && scalars[index] == ")" ? index : nil
             }
-            let fence = String(repeating: "`", count: longest + 1)
-            return fence + expression + fence
-        }, plain: { $0 })
+            if scalar == "\\", index < scalars.endIndex { index = scalars.index(after: index) }
+        }
+        return nil
     }
-
 
     /// Add table structure to already canonical inline Markdown without doubling
     /// prose escapes or changing literal backslashes inside code.
     static func escapeCanonicalDelimiters(_ text: String) -> String {
-        mapCodeSpans(text, code: { codePipes($0, encoding: true) }, plain: { MarkdownLiteral.escapeStructural($0, characters: "|") })
+        mapCodeSpans(text, code: { codePipes($0, encoding: true) }, math: { codePipes($0, encoding: true) }, plain: { MarkdownLiteral.escapeStructural($0, characters: "|") })
     }
 
     /// Only runs immediately before pipes need a table layer inside code.
@@ -255,7 +268,7 @@ enum MarkdownTableCell {
     }
 
     static func decodeCodePipes(_ text: String) -> String {
-        mapCodeSpans(text, code: { codePipes($0, encoding: false) }, plain: { $0 })
+        mapCodeSpans(text, code: { codePipes($0, encoding: false) }, math: { codePipes($0, encoding: false) }, plain: { $0 })
     }
 
 
