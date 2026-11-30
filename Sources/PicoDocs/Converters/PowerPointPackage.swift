@@ -186,11 +186,14 @@ final class PowerPointXML: NSObject, XMLParserDelegate {
         return delegate.output
     }
 
+    static let bareHTMLDoctype = Array("<!DOCTYPE html>".utf8)
+
     /// Inspect ASCII markup as encoded code units, without allocating attribute
     /// dictionaries or deleting NUL bytes from valid non-ASCII UTF-16 text.
     static func lexicalPreflight(_ data: Data, maximumAttributesPerElement: Int = 256,
                                  maximumAttributeBytesPerElement: Int = 64 * 1024,
-                                 maximumAttributeBytes: Int = 8 * 1024 * 1024) -> Bool {
+                                 maximumAttributeBytes: Int = 8 * 1024 * 1024,
+                                 allowsHTMLDoctype: Bool = false) -> Bool {
         data.withUnsafeBytes { buffer in
             let bytes = buffer.bindMemory(to: UInt8.self)
             var width = 1, little = false
@@ -235,6 +238,10 @@ final class PowerPointXML: NSObject, XMLParserDelegate {
                 if matches(comment, at: i) { i += 4; guard skip(to: Array("-->".utf8)) else { return false }; continue }
                 if matches(cdata, at: i) { i += 9; guard skip(to: Array("]]>".utf8)) else { return false }; continue }
                 if matches(processing, at: i) { i += 2; guard skip(to: Array("?>".utf8)) else { return false }; continue }
+                if allowsHTMLDoctype, matches(bareHTMLDoctype, at: i) {
+                    i += bareHTMLDoctype.count
+                    continue
+                }
                 // DTDs and entity declarations are unsupported, including external ones.
                 if unit(i + 1) == 33 { return false }
                 if unit(i + 1) == 47 { i += 2; guard skip(to: [62]) else { return false }; continue }
