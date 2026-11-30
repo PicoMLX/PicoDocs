@@ -39,36 +39,69 @@ struct VisionOCRService: OCRService {
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         try handler.perform([request])
 
-        guard let observations = request.results else { return [] }
-        // Vision's bounding boxes are normalized (0...1) with a bottom-left
-        // origin. Sort top-to-bottom then left-to-right so multi-column or
-        // out-of-order observations assemble into a sensible reading order.
-        //
-        // y is bucketed into discrete rows rather than compared with an epsilon
-        // (`abs(a.y - b.y) > threshold`): an epsilon compare is NOT transitive
-        // (a≈b, b≈c, but a≉c) and so isn't the strict weak ordering `sorted(by:)`
-        // requires — violating it is undefined behavior and can trap. Bucketing
-        // sorts by the tuple (row, x), which is a proper ordering.
-        //
-        // Note: this yields single-column reading order. Multi-column layouts
-        // (newspaper / academic two-column pages) interleave columns row-by-row.
-        // True column segmentation needs document layout analysis that Vision's
-        // `VNRecognizeTextRequest` doesn't provide at our deployment floor (the
-        // layout-aware `RecognizeDocumentsRequest` is iOS 26+), so it's
-        // intentionally out of scope here rather than handled with a fragile
-        // gap-detection heuristic that could misorder ordinary single-column text.
-        let rowHeight = Self.rowHeight
-        return observations
-            .sorted { lhs, rhs in
-                let l = lhs.boundingBox, r = rhs.boundingBox
-                let rowL = (l.origin.y / rowHeight).rounded(.down)
-                let rowR = (r.origin.y / rowHeight).rounded(.down)
-                if rowL != rowR { return rowL > rowR }   // higher y first (top of page)
-                return l.origin.x < r.origin.x
-            }
-            .compactMap { $0.topCandidates(1).first?.string }
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let lines = (request.results ?? []).compactMap { observation in
+            observation.topCandidates(1).first.map { (candidate: $0, bounds: observation.boundingBox) }
+        }
+        let orientation = Self.rotation(for: lines.map(\.candidate), width: image.width, height: image.height)
+
+        // Bucket the upright y coordinate before sorting. Fixed buckets keep
+        // the row comparison transitive and group observations on one line.
+        // This order is for single-column pages.
+        let positioned: [(text: String, row: CGFloat, x: CGFloat)] = lines.map { line in
+            let position = orientation.bottomLeft(of: line.bounds)
+            let row = (position.y / Self.rowHeight).rounded(.down)
+            return (line.candidate.string, row, position.x)
+        }
+        return positioned
+            .sorted { lhs, rhs in lhs.row == rhs.row ? lhs.x < rhs.x : lhs.row > rhs.row }
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+    }
+
+    private enum Rotation: Hashable {
+        case upright, upsideDown, left, right
+
+        func bottomLeft(of box: CGRect) -> CGPoint {
+            switch self {
+            case .upright: CGPoint(x: box.minX, y: box.minY)
+            case .upsideDown: CGPoint(x: 1 - box.maxX, y: 1 - box.maxY)
+            case .left: CGPoint(x: box.minY, y: 1 - box.maxX)
+            case .right: CGPoint(x: 1 - box.maxY, y: box.minX)
+            }
+        }
+    }
+
+    /// Vision recognizes letters on rotated images but reports positions in
+    /// the input coordinate system. Several agreeing Latin lines establish
+    /// which axis and direction represent left-to-right text.
+    private static func rotation(for candidates: [VNRecognizedText], width: Int, height: Int) -> Rotation {
+        var votes: [Rotation: Int] = [:]
+        var samples = 0
+        for candidate in candidates.prefix(16) {
+            let text = candidate.string
+            let letters = text.indices.filter { text[$0].isLetter }
+            let ascii = letters.filter { text[$0].isASCII }
+            guard ascii.count >= 8, ascii.count * 4 >= letters.count * 3,
+                  let first = ascii.first, let last = ascii.last,
+                  let start = try? candidate.boundingBox(for: first..<text.index(after: first)),
+                  let end = try? candidate.boundingBox(for: last..<text.index(after: last)) else { continue }
+
+            let dx = (end.boundingBox.midX - start.boundingBox.midX) * CGFloat(width)
+            let dy = (end.boundingBox.midY - start.boundingBox.midY) * CGFloat(height)
+            let dominant = max(abs(dx), abs(dy))
+            guard dominant >= 24, dominant >= 4 * min(abs(dx), abs(dy)) else { continue }
+            let direction: Rotation
+            if abs(dx) > abs(dy) {
+                direction = dx > 0 ? .upright : .upsideDown
+            } else {
+                direction = dy > 0 ? .left : .right
+            }
+            votes[direction, default: 0] += 1
+            samples += 1
+        }
+        guard let strongest = votes.max(by: { $0.value < $1.value }),
+              strongest.value >= 3, strongest.value * 4 >= samples * 3 else { return .upright }
+        return strongest.key
     }
 
     /// Recognized text as a single newline-joined string (see `recognizeLines`).

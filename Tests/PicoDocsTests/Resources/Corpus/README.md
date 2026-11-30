@@ -7,7 +7,7 @@ These fixtures and reference outputs come from the upstream commits below. `Corp
 | `csv-spectrum/*.csv` and `*.json` | `csvs/` and `json/` | Quoting, empty fields, CRLF, embedded newlines, and UTF-8 |
 | `tesseract/phototest.tif` and `phototest.txt` | `testing/phototest.*` | English OCR and reference text |
 | `tesseract/eurotext.tif` and `eurotext.txt` | `testing/eurotext.*` | European languages and diacritics |
-| `tesseract/phototest-rotated-*.png` | `testing/phototest-rotated-*.png` | Rotation and text order, tracked in #118 |
+| `tesseract/phototest-rotated-*.png` | `testing/phototest-rotated-*.png` | Rotation and text order |
 | `tesseract/arabic.tif` and `hebrew.png` | `testing/arabic.tif` and `testing/hebrew.png` | Arabic and Hebrew text recognition, tracked in #119 |
 | `python-pptx/tbl-cell.pptx` | `features/steps/test_files/tbl-cell.pptx` | Grid alignment across merged cells |
 | `poi/xlsx-jdbc.xlsx` | `test-data/spreadsheet/xlsx-jdbc.xlsx` | Absolute workbook target |
