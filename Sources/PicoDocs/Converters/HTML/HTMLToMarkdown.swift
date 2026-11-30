@@ -335,14 +335,29 @@ enum HTMLToMarkdown {
         }
     }
 
-    /// Single-dollar spans have one logical line. Remove source indentation
-    /// around wraps while retaining TeX escapes and spacing within each line.
+    /// Fold physical lines without inserting a space at a TeX comment.
+    /// A control word already tokenized before the comment needs a separator
+    /// if the first character on the next line could extend its name.
     private static func unfoldInlineTeX(_ tex: String) -> String {
         guard tex.unicodeScalars.contains("%") || tex.rangeOfCharacter(from: .newlines) != nil else { return tex }
-        return tex.components(separatedBy: .newlines)
-            .map { texBeforeComment($0).trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
+        var output = ""
+        var needsSpace = false
+        var endsInControlWord = false
+        for line in tex.components(separatedBy: .newlines) {
+            let beforeComment = texBeforeComment(line)
+            let fragment = beforeComment.trimmingCharacters(in: .whitespaces)
+            let scalars = fragment.unicodeScalars
+            guard let first = scalars.first else { continue }
+            if needsSpace || (endsInControlWord && MarkdownTableCell.isTeXControlLetter(first)) {
+                output.append(" ")
+            }
+            output += fragment
+            needsSpace = beforeComment.endIndex == line.endIndex || beforeComment.last?.isWhitespace == true
+            endsInControlWord = !needsSpace && MarkdownTableCell.followsTeXControlWord(
+                scalars.endIndex, from: scalars.startIndex, in: scalars
+            )
+        }
+        return output
     }
 
     private static func texBeforeComment(_ line: String) -> Substring {

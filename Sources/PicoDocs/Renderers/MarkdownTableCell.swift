@@ -265,15 +265,18 @@ enum MarkdownTableCell {
         return nil
     }
 
-    private static func followsTeXControlWord(_ brace: String.Index, from start: String.Index, in scalars: String.UnicodeScalarView) -> Bool {
-        var index = brace
+    static func isTeXControlLetter(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.isASCII && CharacterSet.letters.contains(scalar)
+    }
+
+    static func followsTeXControlWord(_ boundary: String.Index, from start: String.Index, in scalars: String.UnicodeScalarView) -> Bool {
+        var index = boundary
         while index > start {
             let previous = scalars.index(before: index)
-            let letter = scalars[previous]
-            guard letter.isASCII, CharacterSet.letters.contains(letter) else { break }
+            guard isTeXControlLetter(scalars[previous]) else { break }
             index = previous
         }
-        guard index < brace else { return false }
+        guard index < boundary else { return false }
         var escaped = false
         while index > start {
             index = scalars.index(before: index)

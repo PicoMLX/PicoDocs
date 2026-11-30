@@ -224,6 +224,13 @@ public enum DocumentRenderer {
         guard depth < maxListNesting else { return (item, []) }
         var blocks = parseBlocks(item)
         guard case .paragraph(let lead)? = blocks.first else { return ("", blocks) }
+        if lead.hasPrefix("$$"), lead.contains("\n") {
+            // The leading prose renderer collapses soft wraps. Keep display
+            // equations in the block renderer to preserve physical TeX lines.
+            let lines = lead.components(separatedBy: "\n")
+            var display = MarkdownBlockParser.DisplayMathBlocks(lead)
+            if display.end(startingAt: 0, lines: lines) == lines.count { return ("", blocks) }
+        }
         blocks.removeFirst()
         return (lead, blocks)
     }

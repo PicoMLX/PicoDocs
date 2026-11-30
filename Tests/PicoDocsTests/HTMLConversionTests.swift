@@ -263,6 +263,7 @@ struct HTMLConversionTests {
         <p>Alternate text <math alttext="\{x\}\%% discarded alt note&#10;&#9;+  \{y\}"><mi>visible alt</mi></math><sup><span>2</span></sup> follows.</p>
         <p>Annotation <a><math><semantics><mi>visible annotation</mi><annotation encoding="application/x-tex">\{p\}\\% discarded annotation note
           + \{q\}</annotation></semantics></math> </a>٣ follows.</p>
+        <p>Text <math alttext="\text{foo% discarded text note&#10; bar}+\alpha% discarded control note&#10; beta+\text{yes % discarded space note&#10; no}"><mi>visible words</mi></math>.</p>
         </article>
         """#
         let result = try await PicoDocsEngine.convert(
@@ -271,7 +272,11 @@ struct HTMLConversionTests {
         let markdown = result.markdown()
         let plaintext = try DocumentRenderer.render(result, to: .plaintext)
         let html = try DocumentRenderer.render(result, to: .html)
-        let formulas = [#"$\{x\}\% +  \{y\}$ 2 follows."#, #"$\{p\}\\ + \{q\}$ ٣ follows."#]
+        let formulas = [
+            #"$\{x\}\%+  \{y\}$ 2 follows."#,
+            #"$\{p\}\\+ \{q\}$ ٣ follows."#,
+            #"$\text{foobar}+\alpha beta+\text{yes no}$."#,
+        ]
         #expect(!markdown.contains("discarded"))
         for formula in formulas {
             #expect(markdown.contains(formula))
@@ -304,6 +309,41 @@ struct HTMLConversionTests {
         #expect(html.contains("<p>Ordinary line<br>\nand <strong>bold</strong> text.</p>"))
     }
 
+    @Test("Display lookahead can repeat a successful line immediately after prose")
+    func displayMathLookaheadRepeats() throws {
+        let display = #"""
+        $$\begin{aligned}
+        \{x\}
+        |y|
+        \end{aligned}$$
+        """#
+        let source = "Intro\n" + display
+        let lines = source.components(separatedBy: "\n")
+        var lookahead = MarkdownBlockParser.DisplayMathBlocks(source)
+        #expect(lookahead.end(startingAt: 1, lines: lines) == lines.count)
+        #expect(lookahead.end(startingAt: 1, lines: lines) == lines.count)
+        #expect(MarkdownBlockParser.parse(source) == [.paragraph("Intro"), .paragraph(display)])
+        let result = ConverterResult(sections: [.init(markdown: source)])
+        #expect(try DocumentRenderer.render(result, to: .html).contains("<p>" + display + "</p>"))
+        #expect(try DocumentRenderer.render(result, to: .plaintext) == "Intro\n\n" + display)
+    }
+
+    @Test("Leading display math keeps its comment newline inside list items")
+    func leadingListDisplayMath() async throws {
+        let display = #"$$\{x\}% comment"# + "\n" + #"+\{y\}$$"#
+        let authored = "- " + display.replacingOccurrences(of: "\n", with: "\n  ") + "\n- Ordinary sibling"
+        let html = "<ol start=\"7\"><li><math display=\"block\" alttext=\""
+            + display.dropFirst(2).dropLast(2).replacingOccurrences(of: "\n", with: "&#10;")
+            + "\"><mi>Visible math</mi></math></li><li>Ordinary sibling</li></ol>"
+        let imported = try await PicoDocsEngine.convert(data: Data(html.utf8), filename: "list.html", enhanceReadability: false)
+        for (result, marker, indent) in [(ConverterResult(sections: [.init(markdown: authored)]), "-", "  "), (imported, "7.", "   ")] {
+            let plain = try DocumentRenderer.render(result, to: .plaintext)
+            #expect(plain.contains(marker + "\n" + indent + display.replacingOccurrences(of: "\n", with: "\n" + indent)))
+            #expect(try DocumentRenderer.render(result, to: .html).contains("<p>" + display + "</p>"))
+            #expect(plain.contains("Ordinary sibling"))
+        }
+    }
+
     @Test("TeX quotes and verbatim punctuation remain opaque", arguments: [true, false])
     func inlineTeXQuotesAndVerbatim(_ enhanceReadability: Bool) async throws {
         let quotes = #"\text{``yes''}+\{x\}"#
@@ -322,7 +362,7 @@ struct HTMLConversionTests {
             data: Data(source.utf8), filename: "inline-tex.html", enhanceReadability: enhanceReadability
         )
         let quotedMath = "$\(quotes)$"
-        let verbatimMath = "$\(verbatim) +z$"
+        let verbatimMath = "$\(verbatim)+z$"
         let html = try DocumentRenderer.render(result, to: .html)
         let visibleHTML = try SwiftSoup.parse(html).body()?.text() ?? ""
         for output in [result.markdown(), try DocumentRenderer.render(result, to: .plaintext), visibleHTML] {
@@ -405,8 +445,8 @@ struct HTMLConversionTests {
         let result = try await PicoDocsEngine.convert(
             data: Data(source.utf8), filename: "table-equation.html", enhanceReadability: false
         )
-        let formula = #"$$x\%+\verb|%$| +\{y\}$$"#
-        #expect(result.markdown().contains(#"| $$x\%+\verb\|%$\| +\{y\}$$ | kg |"#))
+        let formula = #"$$x\%+\verb|%$|+\{y\}$$"#
+        #expect(result.markdown().contains(#"| $$x\%+\verb\|%$\|+\{y\}$$ | kg |"#))
         for type in [ExportFileType.html, .plaintext] {
             let output = try DocumentRenderer.render(result, to: type)
             #expect(output.contains(formula))

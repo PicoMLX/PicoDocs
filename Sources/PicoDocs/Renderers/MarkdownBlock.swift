@@ -178,6 +178,7 @@ enum MarkdownBlockParser {
         private var lookahead: MarkdownTableCell.InlineLookahead
         private var currentLine = 0
         private var currentLineStart: String.Index
+        private var lastQuery: (line: Int, end: Int?)?
 
         init(_ markdown: String) {
             self.markdown = markdown
@@ -188,6 +189,13 @@ enum MarkdownBlockParser {
         /// Call with nondecreasing line numbers. Advance through the source
         /// lazily so documents without display math need no additional index.
         mutating func end(startingAt line: Int, lines: [String]) -> Int? {
+            if let lastQuery, lastQuery.line == line { return lastQuery.end }
+            let end = scanEnd(startingAt: line, lines: lines)
+            lastQuery = (line, end)
+            return end
+        }
+
+        private mutating func scanEnd(startingAt line: Int, lines: [String]) -> Int? {
             guard line + 1 < lines.count,
                   lines[line].drop(while: { $0 == " " || $0 == "\t" }).hasPrefix("$$") else { return nil }
             let scalars = markdown.unicodeScalars
