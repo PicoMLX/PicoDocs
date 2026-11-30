@@ -211,8 +211,10 @@ enum HTMLToMarkdown {
             let delimiter = display ? "$$" : "$"
             let text = content.isTeX && (!display || inTableCell) ? unfoldInlineTeX(content.text) : content.text
             guard !text.isEmpty else { return }
+            // A synthesized delimiter must survive a comment on the last line.
+            let close = content.isTeX && display && texEndsInComment(text) ? "\n" + delimiter : delimiter
             let formula = content.isTeX
-                ? delimiter + text + delimiter
+                ? delimiter + text + close
                 : escapeLiteral(text, blockSyntax: inList)
             out.append(display ? "\n\n\(formula)\n\n" : formula,
                        endsInInlineTeX: content.isTeX && !display && !preserveWhitespace)
@@ -365,6 +367,13 @@ enum HTMLToMarkdown {
             }
         }
         return line[...]
+    }
+
+    private static func texEndsInComment(_ tex: String) -> Bool {
+        guard tex.contains("%") else { return false }
+        let start = tex.lastIndex(where: \.isNewline).map { tex.index(after: $0) } ?? tex.startIndex
+        let line = String(tex[start...])
+        return texBeforeComment(line).endIndex != line.endIndex
     }
 
     private static func mathContent(_ math: Element) -> (text: String, isTeX: Bool) {

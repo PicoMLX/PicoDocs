@@ -183,9 +183,12 @@ struct HTMLConversionTests {
     func multilineDisplayTeXExports(_ enhanceReadability: Bool) async throws {
         let display = #"""
         $$\begin{aligned}
-          \{x\} &= 1 \\
+          \{x\}\% + \verb|%$| &= 1 \\% `comment code` and a fake $$
+        \text{cost $5$ % a fake closing brace } and another $$
+          ``bonus $2$} + \{z\}
         |x| &= \operatorname{E}[X](\{y\})
-        \end{aligned}$$
+        \end{aligned}% last comment $$
+        $$
         """#
         let source = """
         <article>
@@ -224,6 +227,31 @@ struct HTMLConversionTests {
                 xml = xml[position.upperBound...]
             }
         }
+    }
+
+    @Test("Authored Markdown keeps ordinary percent signs and inline dollar expressions")
+    func authoredMarkdownPercentSigns() async throws {
+        let formula = #"$\text{50% paid $5$}+\{y\}$"#
+        let source = "Use " + formula + " with 20% and `nearby`."
+        let result = try await PicoDocsEngine.convert(data: Data(source.utf8), filename: "inline.md")
+        #expect(result.markdown() == source)
+        #expect(try DocumentRenderer.render(result, to: .plaintext) == "Use " + formula + " with 20% and nearby.")
+        #expect(try DocumentRenderer.render(result, to: .html).contains("Use " + formula + " with 20% and <code>nearby</code>."))
+    }
+
+    @Test("Rejected display candidates do not retry delimiters inside comments")
+    func rejectedDisplayCommentsStayBounded() {
+        let comment = String(repeating: "$$x% ", count: 2_048)
+        let prefix = "$$x%" + comment + "\n$$1\n\n"
+        let source = prefix + "Nearby `code` and $z$"
+        let metrics = MarkdownTableCell.ScanMetrics()
+        let output = MarkdownTableCell.mapCodeSpans(
+            source, keepDelimiters: false, code: { "<code>\($0)</code>" },
+            math: { "<math>\($0)</math>" }, scanMetrics: metrics, plain: { $0 }
+        )
+        #expect(output == prefix + "Nearby <code>code</code> and <math>$z$</math>")
+        #expect(MarkdownInlineParser.parse(source).last == .code("$z$"))
+        #expect(metrics.mathScalars < source.unicodeScalars.count * 3)
     }
 
     @Test("Inline TeX drops comments and retains nearby citations", arguments: [true, false])

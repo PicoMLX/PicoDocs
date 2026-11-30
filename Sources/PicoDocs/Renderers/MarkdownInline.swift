@@ -179,6 +179,7 @@ enum MarkdownInlineParser {
         let scalars = text.unicodeScalars
         var lookahead = MarkdownTableCell.InlineLookahead(scalars: scalars)
         var nestedMathEnd = scalars.startIndex
+        var displayCommentEnd = scalars.startIndex
         scan = 0
         while scan < chars.count {
             if chars[scan] == "\\" {
@@ -193,12 +194,15 @@ enum MarkdownInlineParser {
             if chars[scan] == "{", let end = lookahead.afterVisitedGroup(at: chars.stringIndex(scan)) {
                 nestedMathEnd = max(nestedMathEnd, end)
             }
+            if chars[scan] == "%", let end = lookahead.afterVisitedDisplayComment(at: chars.stringIndex(scan)) {
+                displayCommentEnd = max(displayCommentEnd, end)
+            }
             if chars[scan] == "$", scan >= destinationEnd, chars.stringIndex(scan) >= nestedMathEnd {
                 let opener = scan
                 repeat { scan += 1 } while scan < chars.endIndex && chars[scan] == "$"
                 let width = scan - opener
                 let contentStart = chars.stringIndex(scan)
-                if width <= 2, let end = MarkdownTableCell.mathSpanEnd(
+                if width <= 2, width != 2 || chars.stringIndex(opener) >= displayCommentEnd, let end = MarkdownTableCell.mathSpanEnd(
                     contentStart: contentStart, width: width, in: scalars, enclosingLabel: !labels.isEmpty, lookahead: &lookahead
                 ) {
                     scan += text.distance(from: contentStart, to: end)

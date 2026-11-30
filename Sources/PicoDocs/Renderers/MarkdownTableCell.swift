@@ -107,6 +107,7 @@ enum MarkdownTableCell {
         var index = scalars.startIndex, plainStart = index
         var destinationEnd = index
         var nestedMathEnd = index
+        var displayCommentEnd = index
         var labelDepth = 0
         var lookahead = InlineLookahead(scalars: scalars, escapedTablePipes: escapedTablePipes, metrics: scanMetrics)
         var output = ""
@@ -142,11 +143,14 @@ enum MarkdownTableCell {
             if canContainMath, scalars[index] == "{", let end = lookahead.afterVisitedGroup(at: index) {
                 nestedMathEnd = max(nestedMathEnd, end)
             }
+            if canContainMath, scalars[index] == "%", let end = lookahead.afterVisitedDisplayComment(at: index) {
+                displayCommentEnd = max(displayCommentEnd, end)
+            }
             if let math, canContainMath, scalars[index] == "$", index >= destinationEnd, index >= nestedMathEnd {
                 let opener = index
                 repeat { index = scalars.index(after: index) } while index < scalars.endIndex && scalars[index] == "$"
                 let width = scalars.distance(from: opener, to: index)
-                if width <= 2, let end = mathSpanEnd(
+                if width <= 2, width != 2 || opener >= displayCommentEnd, let end = mathSpanEnd(
                     contentStart: index, width: width, in: scalars, enclosingLabel: labelDepth > 0, lookahead: &lookahead
                 ) {
                     output += plain(String(text[plainStart..<opener])) + math(String(text[opener..<end]))
@@ -189,13 +193,30 @@ enum MarkdownTableCell {
         var bracketDepth = 0
         var destinationEnd = contentStart
         var argumentEnd = contentStart
+        var commentEnd = contentStart
         while index < scalars.endIndex {
             lookahead.metrics?.mathScalars += 1
             let scalar = scalars[index]
             let next = scalars.index(after: index)
             if !display, CharacterSet.newlines.contains(scalar) { return nil }
+            if index < commentEnd {
+                // A surrounding Markdown link still owns its closing bracket.
+                if bracketDepth == 0, scalar == "]", next < commentEnd, scalars[next] == "(" { return nil }
+                index = next
+                continue
+            }
+            if display, scalar == "%" {
+                commentEnd = lookahead.consumeDisplayComment(at: index)
+                if !enclosingLabel { index = commentEnd; continue }
+                index = next
+                continue
+            }
             if scalar == "\\", let end = lookahead.consumeVerbatim(at: index) {
                 index = end
+                continue
+            }
+            if display, scalar == "\\", next < scalars.endIndex, scalars[next] == "%" {
+                index = scalars.index(after: next)
                 continue
             }
             if scalar == "\\", next < scalars.endIndex, "$\\[]{}`".unicodeScalars.contains(scalars[next]) {
@@ -346,7 +367,9 @@ enum MarkdownTableCell {
         private var checkpoints: [String.Index: Checkpoint]?
         private var verbatimClosers: [String.Index: String.Index]?
         private var visitedVerbatim: [String.Index: String.Index] = [:]
-        private var texGroups: [String.Index: TeXGroup]?
+        private var visitedDisplayComments: [String.Index: String.Index] = [:]
+        private var inlineTeXGroups: [String.Index: TeXGroup]?
+        private var displayTeXGroups: [String.Index: TeXGroup]?
         private var visitedGroups: [String.Index: String.Index] = [:]
         private(set) var furthestVisitedGroupEnd: String.Index?
 
@@ -379,12 +402,35 @@ enum MarkdownTableCell {
             visitedVerbatim[command]
         }
 
-        mutating func consumeTeXGroup(at open: String.Index, allowsNewlines: Bool) -> String.Index? {
-            if texGroups == nil {
-                guard MarkdownTableCell.followsTeXControlWord(open, from: scalars.startIndex, in: scalars) else { return nil }
-                texGroups = makeTeXGroups()
+        mutating func consumeDisplayComment(at marker: String.Index) -> String.Index {
+            if let end = visitedDisplayComments[marker] { return end }
+            let end = commentEnd(at: marker)
+            visitedDisplayComments[marker] = end
+            return end
+        }
+
+        func afterVisitedDisplayComment(at marker: String.Index) -> String.Index? {
+            visitedDisplayComments[marker]
+        }
+
+        private func commentEnd(at marker: String.Index) -> String.Index {
+            var index = scalars.index(after: marker)
+            while index < scalars.endIndex, !CharacterSet.newlines.contains(scalars[index]) {
+                metrics?.mathScalars += 1
+                index = scalars.index(after: index)
             }
-            guard let group = texGroups?[open], allowsNewlines || !group.multiline else { return nil }
+            return index
+        }
+
+        mutating func consumeTeXGroup(at open: String.Index, allowsNewlines: Bool) -> String.Index? {
+            if (allowsNewlines ? displayTeXGroups : inlineTeXGroups) == nil {
+                guard MarkdownTableCell.followsTeXControlWord(open, from: scalars.startIndex, in: scalars) else { return nil }
+                let groups = makeTeXGroups(ignoresComments: allowsNewlines)
+                if allowsNewlines { displayTeXGroups = groups }
+                else { inlineTeXGroups = groups }
+            }
+            guard let group = (allowsNewlines ? displayTeXGroups : inlineTeXGroups)?[open],
+                  allowsNewlines || !group.multiline else { return nil }
             visitedGroups[open] = group.end
             furthestVisitedGroupEnd = max(furthestVisitedGroupEnd ?? group.end, group.end)
             return group.end
@@ -398,7 +444,7 @@ enum MarkdownTableCell {
 
         /// Pair command arguments once. An unmatched brace cannot cause every
         /// apparent dollar opener to rescan the rest of the document.
-        private mutating func makeTeXGroups() -> [String.Index: TeXGroup] {
+        private mutating func makeTeXGroups(ignoresComments: Bool) -> [String.Index: TeXGroup] {
             var groups: [String.Index: TeXGroup] = [:]
             var commandOpens: [(index: String.Index, depth: Int, line: Int)] = []
             var index = scalars.startIndex, depth = 0, line = 0
@@ -409,10 +455,13 @@ enum MarkdownTableCell {
                 switch scalar {
                 case "\\":
                     if let end = verbatimEnd(at: index) { index = end; continue }
-                    if next < scalars.endIndex, "\\{}".unicodeScalars.contains(scalars[next]) {
+                    if next < scalars.endIndex, "\\{}%".unicodeScalars.contains(scalars[next]) {
                         index = scalars.index(after: next)
                         continue
                     }
+                case "%" where ignoresComments && !commandOpens.isEmpty:
+                    index = commentEnd(at: index)
+                    continue
                 case "{":
                     depth += 1
                     if MarkdownTableCell.followsTeXControlWord(index, from: scalars.startIndex, in: scalars) {
