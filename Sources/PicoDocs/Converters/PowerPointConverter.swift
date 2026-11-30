@@ -967,7 +967,7 @@ public struct PowerPointConverter: DocumentConverter {
 
     // MARK: - Paragraphs and lists
 
-    private static func selectedChildren(in container: Element, descendingInto groups: Set<String> = [], visibleOnly: Bool = false) -> [Element] {
+    static func selectedChildren(in container: Element, descendingInto groups: Set<String> = [], visibleOnly: Bool = false) -> [Element] {
         guard !Task.isCancelled else { return [] }
         var children: [Element] = []
         var pending = Array(container.children().array().reversed())
