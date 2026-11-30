@@ -6,6 +6,16 @@ enum MarkdownLiteral {
     /// separates lists in ordinary Markdown renderers without adding visible text.
     static let listRestartBoundary = "<!-- PicoDocs:list-restart -->"
 
+    static func codeFence(_ text: String, minimum: Int, checkCancellation: () throws -> Void) rethrows -> String {
+        var longest = 0, run = 0
+        for (index, character) in text.enumerated() {
+            if index.isMultiple(of: 4096) { try checkCancellation() }
+            run = character == "`" ? run + 1 : 0
+            longest = max(longest, run)
+        }
+        return String(repeating: "`", count: max(minimum, longest + 1))
+    }
+
     static func escapePunctuation(_ text: String, characters: String) -> String {
         var output = ""
         for scalar in text.unicodeScalars {
@@ -205,6 +215,22 @@ enum MarkdownLiteral {
                 result[index].markdown = String(decoding: units, as: UTF16.self)
             }
             offset += source.count + 2
+        }
+        return result
+    }
+
+    /// Structured pages are already Markdown. Process neighboring plain-text
+    /// pages together so a fence can still extend across those page boundaries.
+    static func escapeSectionBackslashes(_ sections: [DocumentSection], preservingMarkdownAt structuredIndices: Set<Int>) -> [DocumentSection] {
+        guard !structuredIndices.isEmpty else { return escapeSectionBackslashes(sections) }
+        var result = sections
+        var start = sections.startIndex
+        for end in structuredIndices.sorted() + [sections.endIndex] {
+            if start < end {
+                let range = start..<end
+                result.replaceSubrange(range, with: escapeSectionBackslashes(Array(sections[range])))
+            }
+            start = end + 1
         }
         return result
     }

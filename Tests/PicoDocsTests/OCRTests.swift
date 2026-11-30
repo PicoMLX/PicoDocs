@@ -98,6 +98,72 @@ struct OCRTests {
         }
     }
 
+    private struct StructuredOCR: OCRService {
+        let markdown: String
+
+        func recognizeText(in image: CGImage, languages: [String]?) async throws -> String { "Plain text fallback" }
+
+        func recognize(in image: CGImage, languages: [String]?) async throws -> OCRResult {
+            OCRResult(text: "Plain text fallback", markdown: markdown)
+        }
+    }
+
+    private static let ocrTable = "| Product | Quantity |\n| --- | --- |\n| Green tea | 3 |"
+
+    @Test func structuredImageOCRPreservesTablesAndRemovesUntrustedMarkup() async throws {
+        let reply = """
+        # Invoice
+
+        \(Self.ocrTable)
+
+        <b>Readable text</b>
+        <script>
+        removeThisScript()
+        </script>
+        <iframe src="https://media.example/embed"></iframe>
+        ![local crop](missing.png) ![remote crop](https://media.example/image.png)
+        [Unsafe](javascript&#58;invalid)
+        """
+        let png = Self.pngData(Self.makeTextImage("Source bitmap text"))
+        let registry = DocumentConverterRegistry().registering(ImageOCRConverter(ocr: StructuredOCR(markdown: reply)))
+        let result = try await PicoDocsEngine.convert(data: png, filename: "scan.png", registry: registry)
+        let markdown = result.markdown()
+        #expect(markdown.contains("# Invoice"))
+        #expect(markdown.contains(Self.ocrTable))
+        #expect(markdown.contains("Readable text"))
+        for removed in ["<b>", "<script", "removeThisScript", "media.example", "missing.png", "javascript", "Plain text fallback"] {
+            #expect(!markdown.contains(removed))
+        }
+        let html = try DocumentRenderer.render(result, to: .html)
+        #expect(html.contains("<table>"))
+        #expect(!html.contains("<img"))
+    }
+
+    @Test func structuredOCRRejectsOversizedOutputBeforeTrimming() async throws {
+        let png = Self.pngData(Self.makeTextImage("Source bitmap text"))
+        let ocr = StructuredOCR(markdown: String(repeating: "\n", count: 100_001))
+        let registry = DocumentConverterRegistry().registering(ImageOCRConverter(ocr: ocr))
+        await #expect(throws: PicoDocsError.fileCorrupted) {
+            _ = try await PicoDocsEngine.convert(data: png, filename: "scan.png", registry: registry)
+        }
+    }
+
+    @Test func structuredOCRCodeStaysLiteralWhenItContainsAMediaReference() throws {
+        var projection = OCRMarkdown()
+        let source = "~~~\n```\n![plot](https://media.example/plot.png)\n~~~"
+        let projected = try projection.project(OCRResult(text: "", markdown: source))
+        let result = ConverterResult(sections: [.init(markdown: projected.text)])
+        #expect(projected.text.hasPrefix("````\n"))
+        let html = try DocumentRenderer.render(result, to: .html)
+        #expect(html.contains("<pre><code>"))
+        #expect(!html.contains("<img"))
+
+        let imageOnly = try projection.project(OCRResult(
+            text: "![plot](https://media.example/plot.png)", markdown: "![plot](https://media.example/plot.png)"
+        ))
+        #expect(imageOnly.text.isEmpty)
+    }
+
     @Test func imageUsesInjectedOCRService() async throws {
         let png = Self.pngData(Self.makeTextImage("Source bitmap text"))
         let registry = DocumentConverterRegistry().registering(ImageOCRConverter(ocr: StubOCR()))
@@ -166,6 +232,15 @@ struct OCRTests {
         #expect(result.sections.map(\.pageRange) == [1...1, 2...2])
         #expect(result.sections.map { $0.metadata["extractionMethod"] } == ["pdfkit", "ocr"])
         #expect(result.sections.map(\.markdown) == ["Selectable Layer Text", "Text from the injected service"])
+    }
+
+    @Test func structuredPDFOCRKeepsThePageNumberAndMarkdownTable() async throws {
+        let pdf = Self.textThenImagePDF(text: "Selectable Layer Text", image: Self.makeTextImage("Table scan"))
+        let registry = DocumentConverterRegistry().registering(PDFConverter(ocr: StructuredOCR(markdown: Self.ocrTable)))
+        let result = try await PicoDocsEngine.convert(data: pdf, filename: "mixed.pdf", registry: registry)
+        #expect(result.sections.map(\.pageRange) == [1...1, 2...2])
+        #expect(result.sections.map { $0.metadata["extractionMethod"] } == ["pdfkit", "ocr"])
+        #expect(result.sections.map(\.markdown) == ["Selectable Layer Text", Self.ocrTable])
     }
 
     @Test("PDF OCR renders only the visible crop box")

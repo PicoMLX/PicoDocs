@@ -59,6 +59,8 @@ public struct ImageOCRConverter: DocumentConverter {
         // Check cancellation between frames. Skip a failed frame so other TIFF
         // pages survive. Surface the first error when all frames are empty.
         var frameTexts: [String] = []
+        var structuredFrames = Set<Int>()
+        var markdown = OCRMarkdown()
         var firstError: Error?
         for index in 0..<frameCount {
             try Task.checkCancellation()
@@ -74,9 +76,11 @@ public struct ImageOCRConverter: DocumentConverter {
                     frameTexts.append("")
                     continue
                 }
-                let text = try await ocr.recognizeText(in: image, languages: nil)
+                let result = try await ocr.recognize(in: image, languages: nil)
                 try Task.checkCancellation()
-                frameTexts.append(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                let page = try markdown.project(result)
+                if page.structured { structuredFrames.insert(index) }
+                frameTexts.append(page.text)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -93,11 +97,11 @@ public struct ImageOCRConverter: DocumentConverter {
         }
 
         let method = ocr is VisionOCRService ? "vision-ocr" : "ocr"
-        let sections = Self.sections(from: frameTexts, filename: info.filename, extractionMethod: method)
+        let sections = Self.sections(from: frameTexts, filename: info.filename, extractionMethod: method, structuredFrames: structuredFrames)
         return ConverterResult(title: info.filename, sections: sections)
     }
 
-    static func sections(from frameTexts: [String], filename: String?, extractionMethod: String = "vision-ocr") -> [DocumentSection] {
+    static func sections(from frameTexts: [String], filename: String?, extractionMethod: String = "vision-ocr", structuredFrames: Set<Int> = []) -> [DocumentSection] {
         let sections: [DocumentSection]
         if frameTexts.count == 1 {
             sections = [DocumentSection(
@@ -118,7 +122,10 @@ public struct ImageOCRConverter: DocumentConverter {
                 )
             }
         }
-        return MarkdownLiteral.escapeSectionBackslashes(sections)
+        let structuredIndices = Set(sections.indices.filter { index in
+            structuredFrames.contains((sections[index].pageRange?.lowerBound ?? 1) - 1)
+        })
+        return MarkdownLiteral.escapeSectionBackslashes(sections, preservingMarkdownAt: structuredIndices)
     }
 
     /// Longest-side pixel cap for the decoded image. Mirrors the PDF OCR

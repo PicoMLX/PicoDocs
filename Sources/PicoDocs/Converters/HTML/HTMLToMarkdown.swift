@@ -107,13 +107,18 @@ enum HTMLToMarkdown {
                 renderChildren(of: element, into: &out, preserveWhitespace: true, inList: inList, depth: depth) // inside a fenced block
             } else {
                 let t = (try? element.text()) ?? ""
-                if !t.isEmpty { out += "`\(t)`" }
+                if !t.isEmpty {
+                    let fence = MarkdownLiteral.codeFence(t, minimum: 1, checkCancellation: {})
+                    let padding = t.hasPrefix("`") || t.hasSuffix("`") ? " " : ""
+                    out += fence + padding + t + padding + fence
+                }
             }
 
         case "pre":
-            out += "\n\n```\n"
-            renderChildren(of: element, into: &out, preserveWhitespace: true, inList: inList, depth: depth)
-            out += "\n```\n\n"
+            var content = ""
+            renderChildren(of: element, into: &content, preserveWhitespace: true, inList: inList, depth: depth)
+            let fence = MarkdownLiteral.codeFence(content, minimum: 3, checkCancellation: {})
+            out += "\n\n\(fence)\n\(content)\n\(fence)\n\n"
 
         case "a":
             let text = inlineString(element, inList: inList, depth: depth)

@@ -46,6 +46,10 @@ public struct PDFConverter: DocumentConverter {
         }
 
         var sections: [DocumentSection] = []
+        var structuredIndices = Set<Int>()
+        #if canImport(Vision)
+        var markdown = OCRMarkdown()
+        #endif
         // First per-page OCR failure, if any (see the OCR fallback below).
         // Surfaced only when nothing else was extracted, so a real Vision error
         // isn't reported as a misleading `emptyDocument`.
@@ -89,13 +93,14 @@ public struct PDFConverter: DocumentConverter {
                     }
                     try Task.checkCancellation()
                     guard let image else { continue }
-                    let ocrText = try await ocr.recognizeText(in: image, languages: nil)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let result = try await ocr.recognize(in: image, languages: nil)
                     try Task.checkCancellation()
-                    if !ocrText.isEmpty {
+                    let content = try markdown.project(result)
+                    if !content.text.isEmpty {
+                        if content.structured { structuredIndices.insert(sections.count) }
                         sections.append(DocumentSection(
                             kind: .body,
-                            markdown: ocrText,
+                            markdown: content.text,
                             pageRange: pageNumber...pageNumber,
                             metadata: ["extractionMethod": ocr is VisionOCRService ? "vision-ocr" : "ocr"]
                         ))
@@ -124,7 +129,7 @@ public struct PDFConverter: DocumentConverter {
         return ConverterResult(
             title: (title?.isEmpty == false) ? title : info.filename,
             author: (author?.isEmpty == false) ? author : nil,
-            sections: MarkdownLiteral.escapeSectionBackslashes(sections)
+            sections: MarkdownLiteral.escapeSectionBackslashes(sections, preservingMarkdownAt: structuredIndices)
         )
     }
 

@@ -40,18 +40,26 @@ public enum DocumentRenderer {
     }
 
     /// Charge line-array/string slots before footnote and block parsing split
-    /// input. Both passes retain line strings; byte-only limits miss empty lines.
-    static func preflightRenderInput(_ result: ConverterResult, maximumBytes: Int = 64 * 1024 * 1024, maximumLines: Int = 100_000, markdownFallbackOnly: Bool = false, checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws {
-        guard maximumBytes >= 0, maximumLines > 0 else { throw PicoDocsError.fileCorrupted }
-        var remaining = maximumBytes, lines = 1, sections = 0
-        for section in result.sections where section.kind != .image {
+    /// input. Both passes retain line strings, even for empty lines.
+    struct InputBudget {
+        private var remaining: Int
+        private var lines = 1
+        private var hasSection = false
+        private let maximumLines: Int
+
+        init(maximumBytes: Int = 64 * 1024 * 1024, maximumLines: Int = 100_000) {
+            remaining = maximumBytes
+            self.maximumLines = maximumLines
+        }
+
+        mutating func append(_ markdown: String, checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws {
             try checkCancellation()
-            if markdownFallbackOnly, let csv = section.metadata["csv"], !csv.isEmpty { continue }
-            let bytes = section.markdown.utf8.count
-            guard bytes <= remaining else { throw PicoDocsError.fileCorrupted }
-            remaining -= bytes
+            let bytes = markdown.utf8.count
+            guard maximumLines > 0, bytes <= remaining else { throw PicoDocsError.fileCorrupted }
+            var remaining = self.remaining - bytes
+            var lines = self.lines
             var previousWasCR = false
-            for (offset, byte) in section.markdown.utf8.enumerated() {
+            for (offset, byte) in markdown.utf8.enumerated() {
                 if offset.isMultiple(of: 4096) { try checkCancellation() }
                 if byte == 13 || (byte == 10 && !previousWasCR) {
                     guard lines < maximumLines else { throw PicoDocsError.fileCorrupted }
@@ -59,14 +67,34 @@ public enum DocumentRenderer {
                 }
                 previousWasCR = byte == 13
             }
-            if sections > 0 {
+            if hasSection {
                 guard lines <= maximumLines - 2, remaining >= 2 else { throw PicoDocsError.fileCorrupted }
-                lines += 2; remaining -= 2
+                lines += 2
+                remaining -= 2
             }
-            sections += 1
+            guard lines <= remaining / 256 else { throw PicoDocsError.fileCorrupted }
+            self.remaining = remaining
+            self.lines = lines
+            hasSection = true
+        }
+
+        func validate() throws {
+            guard maximumLines > 0, lines <= remaining / 256 else { throw PicoDocsError.fileCorrupted }
+        }
+    }
+
+    static func preflightRenderInput(_ result: ConverterResult, maximumBytes: Int = 64 * 1024 * 1024, maximumLines: Int = 100_000, markdownFallbackOnly: Bool = false, checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws {
+        guard maximumBytes >= 0, maximumLines > 0 else { throw PicoDocsError.fileCorrupted }
+        var budget = InputBudget(maximumBytes: maximumBytes, maximumLines: maximumLines)
+        for section in result.sections where section.kind != .image {
+            if markdownFallbackOnly, let csv = section.metadata["csv"], !csv.isEmpty {
+                try checkCancellation()
+                continue
+            }
+            try budget.append(section.markdown, checkCancellation: checkCancellation)
         }
         try checkCancellation()
-        guard lines <= remaining / 256 else { throw PicoDocsError.fileCorrupted }
+        try budget.validate()
     }
 
     /// Only a producer that owns preserved-space metadata can introduce internal
