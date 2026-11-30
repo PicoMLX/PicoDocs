@@ -40,6 +40,8 @@ public struct NumbersCellEditor: Sendable {
         case invalidReplacement
     }
 
+    private static let maximumTextBytes = 32_768
+
     public init() {}
 
     /// Lists native sheet and table identifiers. Coordinates are one-based.
@@ -63,7 +65,7 @@ public struct NumbersCellEditor: Sendable {
         let package = try IWAEditingPackage(data)
         let reader = try NumbersCellReader(package: package, editing: true)
         var streams: [String: [UInt8]] = [:]
-        var updates: [String: [Range<Int>: [UInt8]]] = [:]
+        var updates: [String: [Range<Int>: Update]] = [:]
         var addresses = Set<Address>()
         for edit in edits {
             try Task.checkCancellation()
@@ -71,31 +73,46 @@ public struct NumbersCellEditor: Sendable {
             guard let target = try Self.target(edit.address, reader: reader, package: package, streams: &streams),
                   Self.matches(target.value, edit.expected) else { throw EditError.staleValue }
             if Self.matches(target.value, edit.replacement) { continue }
-            let replacement: [UInt8]
+            let update: Update
             switch (target.value, edit.replacement) {
             case (.number, .number(let number)):
                 guard let encoded = NumbersDecimal128.encode(number) else { throw EditError.invalidReplacement }
-                replacement = encoded
+                update = .bytes(.init(range: target.range, bytes: encoded))
             case (.text, .text(let text)):
-                guard text.utf8.count == target.range.count, !text.utf8.contains(0) else { throw EditError.invalidReplacement }
-                replacement = Array(text.utf8)
+                guard let storage = target.text, let bytes = streams[target.path],
+                      !text.isEmpty, text.utf8.count <= Self.maximumTextBytes, !text.utf8.contains(0) else {
+                    throw EditError.invalidReplacement
+                }
+                let replacement = try IWAEditWire.replacing(storage.field, with: Array(text.utf8))
+                let entry = try IWAEditWire.applying([replacement], to: bytes, in: storage.entry.value,
+                                                     maximumBytes: IWAEditingPackage.maximumStreamBytes)
+                update = .entry(storage.object, try IWAEditWire.replacing(storage.entry, with: entry))
             default:
                 throw EditError.invalidReplacement
             }
-            guard updates[target.path, default: [:]].updateValue(replacement, forKey: target.range) == nil else {
+            guard updates[target.path, default: [:]].updateValue(update, forKey: target.range) == nil else {
                 throw EditError.duplicateTarget
             }
         }
         var output: [String: [UInt8]] = [:]
         for (path, patches) in updates {
-            guard var bytes = streams.removeValue(forKey: path) else { throw PicoDocsError.fileCorrupted }
-            var end = 0
-            for range in patches.keys.sorted(by: { $0.lowerBound < $1.lowerBound }) {
-                guard range.lowerBound >= end, let replacement = patches[range] else { throw EditError.duplicateTarget }
-                bytes.replaceSubrange(range, with: replacement)
-                end = range.upperBound
+            guard let bytes = streams.removeValue(forKey: path) else { throw PicoDocsError.fileCorrupted }
+            var splices: [IWAEditWire.Splice] = []
+            var objects: [UInt64: (object: IWAEditWire.Object, entries: [IWAEditWire.Splice])] = [:]
+            for update in patches.values {
+                switch update {
+                case .bytes(let splice): splices.append(splice)
+                case .entry(let object, let splice):
+                    objects[object.identifier, default: (object, [])].entries.append(splice)
+                }
             }
-            output[path] = bytes
+            for (object, entries) in objects.values {
+                let payload = try IWAEditWire.applying(entries, to: bytes, in: object.payload,
+                                                        maximumBytes: IWAEditingPackage.maximumStreamBytes)
+                splices += try IWAEditWire.replacing(object, with: payload)
+            }
+            output[path] = try IWAEditWire.applying(splices, to: bytes, in: 0..<bytes.count,
+                                                    maximumBytes: IWAEditingPackage.maximumStreamBytes)
         }
         return try package.replacingStreams(output)
     }
@@ -104,6 +121,12 @@ public struct NumbersCellEditor: Sendable {
         let value: Value
         let path: String
         let range: Range<Int>
+        var text: (object: IWAEditWire.Object, entry: IWAEditWire.Field, field: IWAEditWire.Field)? = nil
+    }
+
+    private enum Update {
+        case bytes(IWAEditWire.Splice)
+        case entry(IWAEditWire.Object, IWAEditWire.Splice)
     }
 
     private static func matches(_ lhs: Value, _ rhs: Value) -> Bool {
@@ -173,7 +196,7 @@ public struct NumbersCellEditor: Sendable {
             let field = try one(3, in: entry)
             guard target == nil, try one(2, in: entry).scalar == 1, field.wireType == 2,
                   let text = String(bytes: bytes[field.value], encoding: .utf8) else { throw EditError.unsupportedCell }
-            target = Target(value: .text(text), path: list.path, range: field.value)
+            target = Target(value: .text(text), path: list.path, range: field.value, text: (record, item, field))
         }
         guard let target else { throw EditError.unsupportedCell }
         return target

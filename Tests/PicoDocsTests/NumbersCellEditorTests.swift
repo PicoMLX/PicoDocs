@@ -79,6 +79,59 @@ struct NumbersCellEditorTests {
         #expect(try editor.value(at: budget, in: source) == .number(12.25))
     }
 
+    @Test func resizesUniqueTextAcrossProtobufLengthBoundaries() throws {
+        let source = try Self.fixture()
+        let editor = NumbersCellEditor()
+        let tables = try editor.tables(in: source)
+        let forecast = try #require(tables.first { $0.name == "Forecast" })
+        let reserve = try #require(tables.first { $0.name == "Reserve" })
+        let station = Self.address(forecast, column: 1)
+        let peer = Self.address(reserve, column: 1)
+        let longName = "Nord " + String(repeating: "é", count: 75)
+        let expanded = try editor.applyEdits([
+            .init(address: station, expected: .text("North"), replacement: .text(longName)),
+        ], to: source)
+        #expect(try editor.value(at: station, in: expanded) == .text(longName))
+        #expect(try editor.value(at: peer, in: expanded) == .text("North"))
+        #expect(try Self.changedMembers(source, expanded) == [Self.forecastStrings])
+
+        let shortened = try editor.applyEdits([
+            .init(address: station, expected: .text(longName), replacement: .text("North Annex")),
+        ], to: expanded)
+        #expect(try editor.value(at: station, in: shortened) == .text("North Annex"))
+        #expect(try editor.value(at: peer, in: shortened) == .text("North"))
+        #expect(try Self.changedMembers(expanded, shortened) == [Self.forecastStrings])
+    }
+
+    @Test(arguments: [117, 121])
+    func updatesNestedWireLengthPrefixes(_ padding: Int) throws {
+        let payload = [UInt8](repeating: 0x41, count: 127)
+        let unknownField = [UInt8](repeating: 0xA5, count: padding)
+        // The padding puts ArchiveInfo or MessageInfo at exactly 127 bytes.
+        let info = [0x08, 1, 0x18, 127, 0x52, UInt8(padding)] + unknownField
+        let header = [0x08, 1, 0x12, UInt8(info.count)] + info
+        let length = header.count
+        let prefix = length < 128 ? [UInt8(length)] : [UInt8(length & 127) | 128, 1]
+        let original = prefix + header + payload
+        let objects = try IWAEditWire.objects(in: original)
+        let object = try #require(objects.first)
+        let largerPayload = payload + [0x42]
+        let enlarged = try IWAEditWire.applying(
+            IWAEditWire.replacing(object, with: largerPayload), to: original, in: original.indices, maximumBytes: 1024
+        )
+
+        let updatedObjects = try IWAEditWire.objects(in: enlarged)
+        let updated = try #require(updatedObjects.first)
+        let envelope = try #require(updated.envelope)
+        #expect(enlarged[updated.payload].elementsEqual(largerPayload))
+        #expect(envelope.headerPrefix.count == 2)
+        #expect(envelope.messageInfo.lengthPrefix?.count == (padding == 121 ? 2 : 1))
+        let restored = try IWAEditWire.applying(
+            IWAEditWire.replacing(updated, with: payload), to: enlarged, in: enlarged.indices, maximumBytes: 1024
+        )
+        #expect(restored == original)
+    }
+
     private static func fixture() throws -> Data {
         // Synthetic workbook authored and saved in Apple Numbers, with two
         // tables, independently stored station labels, and currency formulas.
@@ -92,11 +145,15 @@ struct NumbersCellEditorTests {
     private static func changedMembers(_ source: Data, _ edited: Data) throws -> Set<String> {
         let before = try Archive(data: source, accessMode: .read, pathEncoding: nil)
         let after = try Archive(data: edited, accessMode: .read, pathEncoding: nil)
-        #expect(Set(before.map(\.path)) == Set(after.map(\.path)))
+        #expect(before.map(\.path) == after.map(\.path))
         var changed = Set<String>()
-        for entry in before where entry.type == .file {
+        for entry in before {
+            let replacement = try #require(after[entry.path])
+            #expect(replacement.type == entry.type)
+            #expect(replacement.isCompressed == entry.isCompressed)
+            guard entry.type == .file else { continue }
             let old = try ZIPEntryReader.read(before, entry: entry, maxBytes: 1 << 20)
-            let new = try ZIPEntryReader.read(after, path: entry.path, maxBytes: 1 << 20)
+            let new = try ZIPEntryReader.read(after, entry: replacement, maxBytes: 1 << 20)
             let oldBytes = try #require(old)
             let newBytes = try #require(new)
             if oldBytes != newBytes { changed.insert(entry.path) }
