@@ -10,7 +10,9 @@
 
 import Foundation
 import Testing
+#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
+#endif
 @testable import PicoDocs
 
 @Suite("PowerPoint converter")

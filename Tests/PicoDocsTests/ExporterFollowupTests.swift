@@ -204,7 +204,7 @@ struct ExporterFollowupTests {
         #expect(throws: ExporterError.self) { try OfficeDocumentBlocks.validateInput(input) }
         let plain = ConverterResult(sections: [.init(markdown: String(repeating: "text ", count: 1_000_000))])
         try OfficeDocumentBlocks.validateInput(plain)
-        for format in [ExportableFileType.docx, .pptx, .rtf, .xlsx] {
+        for format in [ExportableFileType.docx, .pptx, .rtf, .xlsx].filter(\.isImplemented) {
             #expect(throws: ExporterError.self) { try PicoDocsEngine.write(input, to: format) }
         }
     }
@@ -328,7 +328,7 @@ struct ExporterFollowupTests {
             let input = ConverterResult(sections: [.init(markdown: source)])
             #expect(try xml(PicoDocsEngine.write(input, to: .xlsx), "xl/worksheets/sheet1.xml").contains(">" + expected + "</"))
             #expect(try xml(PicoDocsEngine.write(input, to: .pptx), "ppt/slides/slide1.xml").contains(">" + expected + "</"))
-            for format in [ExportableFileType.docx, .rtf] {
+            for format in [ExportableFileType.docx, .rtf].filter(\.isImplemented) {
                 let imported = try await PicoDocsEngine.convert(data: PicoDocsEngine.write(input, to: format), filename: "link." + format.rawValue)
                 #expect(try DocumentRenderer.render(imported, to: .plaintext) == expected)
             }
@@ -336,6 +336,7 @@ struct ExporterFollowupTests {
         #expect(MarkdownInlineParser.parse("[  meaningful  ](url)").plainText == "  meaningful  ")
     }
 
+    #if canImport(AppKit) || canImport(UIKit)
     @Test func RTFListHardBreaksStayAtTheContentColumn() async throws {
         for source in ["- first  \n  second", "100. first  \n     second", "100. Parent\n     - first  \n       second", "- Parent\n\n  first  \n  second"] {
             var result = ConverterResult(sections: [.init(markdown: source)])
@@ -348,6 +349,7 @@ struct ExporterFollowupTests {
             }
         }
     }
+    #endif
 
     @Test func emptyWorksheetRowsStillValidateExcelCoordinates() async throws {
         let seed = try PicoDocsEngine.write(markdown: "x", to: .xlsx)
@@ -371,7 +373,7 @@ struct ExporterFollowupTests {
             let input = ConverterResult(sections: [.init(markdown: source)])
             #expect(try xml(PicoDocsEngine.write(input, to: .xlsx), "xl/worksheets/sheet1.xml").contains(">Image</"))
             #expect(try xml(PicoDocsEngine.write(input, to: .pptx), "ppt/slides/slide1.xml").contains(">Image</"))
-            for format in [ExportableFileType.docx, .rtf] {
+            for format in [ExportableFileType.docx, .rtf].filter(\.isImplemented) {
                 let imported = try await PicoDocsEngine.convert(data: PicoDocsEngine.write(input, to: format), filename: "image." + format.rawValue)
                 #expect(try DocumentRenderer.render(imported, to: .plaintext) == "Image")
             }
@@ -404,7 +406,7 @@ struct ExporterFollowupTests {
             let input = ConverterResult(sections: [.init(markdown: source)])
             #expect(try xml(PicoDocsEngine.write(input, to: .xlsx), "xl/worksheets/sheet1.xml").contains("missing.png"))
             #expect(try xml(PicoDocsEngine.write(input, to: .pptx), "ppt/slides/slide1.xml").contains("missing.png"))
-            for format in [ExportableFileType.docx, .rtf] {
+            for format in [ExportableFileType.docx, .rtf].filter(\.isImplemented) {
                 let imported = try await PicoDocsEngine.convert(data: PicoDocsEngine.write(input, to: format), filename: "image." + format.rawValue)
                 #expect(try DocumentRenderer.render(imported, to: .plaintext) == "missing.png")
             }
@@ -505,8 +507,10 @@ struct ExporterFollowupTests {
                     #expect(output.contains("image-1.png"))
                     if ["\0", "\u{000B}", "\u{FFFE}"].contains(identity) { #expect(!output.contains(identity)) }
                 }
+                #if canImport(AppKit) || canImport(UIKit)
                 let imported = try await PicoDocsEngine.convert(data: PicoDocsEngine.write(result, to: .rtf), filename: "image.rtf")
                 #expect(try DocumentRenderer.render(imported, to: .plaintext) == "image-1.png")
+                #endif
             }
         }
     }
@@ -523,17 +527,19 @@ struct ExporterFollowupTests {
         #expect(MarkdownInlineParser.parse(mixed + "**bold**") == [.text(mixed), .strong([.text("bold")])])
     }
 
+    #if canImport(AppKit) || canImport(UIKit)
     @Test func emptyAltImagesStayVisibleInRTF() async throws {
         let input = ConverterResult(sections: [.init(markdown: "![](folder/missing.png)")])
         let result = try await PicoDocsEngine.convert(data: PicoDocsEngine.write(input, to: .rtf), filename: "image.rtf")
         #expect(try DocumentRenderer.render(result, to: .plaintext) == "missing.png")
     }
+    #endif
     @Test func completeCodeDelimiterRunsSurviveOfficeAndTextProjection() async throws {
         for (source, plain) in [("``a`b``", "a`b"), ("`` `x` ``", "`x`"), ("``a\nb``", "a b"), (#"`a\`"#, #"a\"#)] {
             let result = ConverterResult(sections: [.init(markdown: source)])
             #expect(try DocumentRenderer.render(result, to: .plaintext) == plain)
             #expect(try DocumentRenderer.render(result, to: .html).contains("<code>" + plain + "</code>"))
-            for format in [ExportableFileType.docx, .rtf] {
+            for format in [ExportableFileType.docx, .rtf].filter(\.isImplemented) {
                 let imported = try await PicoDocsEngine.convert(data: PicoDocsEngine.write(result, to: format), filename: "code." + format.rawValue)
                 #expect(try DocumentRenderer.render(imported, to: .plaintext) == plain)
             }
@@ -566,6 +572,7 @@ struct ExporterFollowupTests {
         }
     }
 
+    #if canImport(AppKit) || canImport(UIKit)
     @Test func RTFFencesPreserveIntentionalTrailingCodeLines() async throws {
         for code in ["first", "first\n", "first\n\n"] {
             let source = "```\n" + code + "\n```"
@@ -576,6 +583,7 @@ struct ExporterFollowupTests {
             }
         }
     }
+    #endif
 
     @Test func docxTableSpansAreBoundedBeforeAllocating() throws {
         for span in ["1000000000", "999999999999999999999999", "0", "-1", "16385"] {
@@ -633,7 +641,7 @@ struct ExporterFollowupTests {
     @Test func oversizedImageIdentitiesAreRejectedBeforeSynthesis() throws {
         let huge = String(repeating: "x", count: 5 * 1024 * 1024)
         for image in [DocumentSection(title: huge, kind: .image, markdown: "", sourcePath: "photo.png", metadata: ["base64": "AQID"]), DocumentSection(kind: .image, markdown: "", sourcePath: huge, metadata: ["base64": "AQID"])] {
-            for format in [ExportableFileType.docx, .xlsx, .pptx, .rtf] {
+            for format in [ExportableFileType.docx, .xlsx, .pptx, .rtf].filter(\.isImplemented) {
                 #expect(throws: ExporterError.self) { try PicoDocsEngine.write(ConverterResult(sections: [image]), to: format) }
             }
         }
@@ -643,7 +651,7 @@ struct ExporterFollowupTests {
     @Test func effectiveWorksheetTitlesArePreflightedBeforeHeadingProjection() throws {
         let large = String(repeating: "&", count: 10 * 1024 * 1024)
         for section in [DocumentSection(kind: .sheet, markdown: "", sheetName: large), DocumentSection(kind: .sheet, markdown: "", metadata: ["sheetName": large])] {
-            for format in [ExportableFileType.docx, .rtf, .pptx] {
+            for format in [ExportableFileType.docx, .rtf, .pptx].filter(\.isImplemented) {
                 #expect(throws: ExporterError.self) { try PicoDocsEngine.write(ConverterResult(sections: [section]), to: format) }
             }
         }
@@ -810,7 +818,7 @@ struct ExporterFollowupTests {
     @Test func OfficeMetadataIsBudgetedBeforeEscaping() throws {
         let large = String(repeating: "&", count: 10 * 1024 * 1024)
         for result in [ConverterResult(title: large, sections: [.init(markdown: "Body")]), ConverterResult(author: large, sections: [.init(markdown: "Body")])] {
-            for format in [ExportableFileType.docx, .xlsx, .pptx, .rtf] {
+            for format in [ExportableFileType.docx, .xlsx, .pptx, .rtf].filter(\.isImplemented) {
                 #expect(throws: ExporterError.self) { try PicoDocsEngine.write(result, to: format) }
             }
         }
@@ -858,7 +866,7 @@ struct ExporterFollowupTests {
         let table = ConverterResult(sections: [.init(markdown: String(repeating: "|\n", count: 1_000_000))])
         #expect(throws: ExporterError.self) { try PicoDocsEngine.write(table, to: .xlsx) }
         let csv = ConverterResult(sections: [.init(markdown: "", metadata: ["csv": String(repeating: "\n", count: 1_000_000)])])
-        for format in [ExportableFileType.docx, .rtf, .pptx] {
+        for format in [ExportableFileType.docx, .rtf, .pptx].filter(\.isImplemented) {
             #expect(throws: ExporterError.self) { try PicoDocsEngine.write(csv, to: format) }
         }
     }
@@ -878,7 +886,7 @@ struct ExporterFollowupTests {
     @Test func emptyStructuresOnlyExportWhereTheyHaveARepresentation() throws {
         for kind in [SectionKind.slide, .sheet] {
             let result = ConverterResult(sections: [.init(kind: kind, markdown: "")])
-            for format in [ExportableFileType.docx, .rtf] {
+            for format in [ExportableFileType.docx, .rtf].filter(\.isImplemented) {
                 #expect(throws: PicoDocsError.emptyDocument) { try PicoDocsEngine.write(result, to: format) }
             }
             #if canImport(AppKit)
@@ -912,12 +920,14 @@ struct ExporterFollowupTests {
         #expect(throws: ExporterError.self) { try PicoDocsEngine.write(result, to: .xlsx) }
     }
 
+    #if canImport(AppKit) || canImport(UIKit)
     @Test func markerPreservedRTFQuotesDoNotGainSemanticEmphasis() async throws {
         for source in ["> Quote", "> *Explicit*"] {
             let result = try await PicoDocsEngine.convert(data: PicoDocsEngine.write(markdown: source, to: .rtf), filename: "quote.rtf")
             #expect(result.markdown() == source)
         }
     }
+    #endif
 
     @Test func numberedHeadingBookmarksUseVisibleHeadingSlugs() async throws {
         let ns = #"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#
@@ -955,7 +965,7 @@ struct ExporterFollowupTests {
 
     @Test func bodyCSVPayloadIsConsumedByEveryOfficeWriter() async throws {
         let source = ConverterResult(sections: [.init(kind: .body, markdown: "", metadata: ["csv": "UniqueValue,Second\nThird,Fourth"])])
-        for format in [ExportableFileType.docx, .rtf, .pptx] {
+        for format in [ExportableFileType.docx, .rtf, .pptx].filter(\.isImplemented) {
             let data = try PicoDocsEngine.write(source, to: format)
             if format == .pptx { #expect(try xml(data, "ppt/slides/slide1.xml").contains("UniqueValue")) }
             else {

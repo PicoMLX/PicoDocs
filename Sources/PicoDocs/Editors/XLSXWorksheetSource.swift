@@ -3,7 +3,7 @@ import Foundation
 /// Source ranges for just the requested cells in a worksheet.
 struct XLSXWorksheetSource {
     typealias Address = SpreadsheetCellAddress
-    typealias Element = XLSXSourceXML.Element
+    typealias Element = OOXMLSourceXML.Element
     typealias EditError = XLSXCellEditor.EditError
 
     struct Cell {
@@ -29,7 +29,7 @@ struct XLSXWorksheetSource {
         var matches: [Address: Cell] = [:]
         var blocked = Set<Address>()
 
-        try XLSXSourceXML.scan(data) { element, ancestors, closing in
+        try OOXMLSourceXML.scan(data, unsupported: EditError.unsupportedWorkbook) { element, ancestors, closing in
             let depth = ancestors.count
             let parent = ancestors.last?.name
             if depth == 0, !closing {

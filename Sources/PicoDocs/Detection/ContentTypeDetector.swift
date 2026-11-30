@@ -25,7 +25,9 @@ import Foundation
 #if canImport(FoundationXML)
 import FoundationXML
 #endif
+#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
+#endif
 import ZIPFoundation
 
 public enum ContentTypeDetector {
@@ -169,7 +171,10 @@ public enum ContentTypeDetector {
             }
         } catch Stop.prefixComplete { /* enough input for the routing hint */ }
         catch { return false }
-        guard !Task.isCancelled else { return false }
+        // Some XMLParser implementations report a start element before its
+        // closing delimiter or omit declaration callbacks. Validate the bounded
+        // preamble and complete start tag before using the namespace callback.
+        guard PowerPointXML.lexicalPreflight(prefix, stopsAfterRootStart: true) else { return false }
         let parser = XMLParser(data: prefix)
         let root = PresentationRootSniffer()
         parser.delegate = root
@@ -344,6 +349,8 @@ public enum ContentTypeDetector {
             if ut.conforms(to: .commaSeparatedText) { return .csv }
             if ut.conforms(to: .json) { return .json }
         }
+        // The system MIME lookup can return a broader delimited-text type.
+        if baseMIME(info.mimeType) == "text/csv" { return .csv }
         switch info.fileExtension?.lowercased() {
         case "rtf": return .rtf
         case "html", "htm", "xhtml": return .html
@@ -352,6 +359,9 @@ public enum ContentTypeDetector {
         case "xml": return .xml
         case "md", "markdown", "txt", "text": return .plainText
         default: break
+        }
+        if let ext = info.fileExtension, UTType.sourceType(forFilenameExtension: ext) != nil {
+            return .plainText
         }
         if let ut = info.utType {
             if ut.conforms(to: .xml) { return .xml }
@@ -366,7 +376,7 @@ public enum ContentTypeDetector {
     static func looksLikeHTMLContent(_ data: Data, charset: String.Encoding?) -> Bool {
         let prefix = data.prefix(1024)
         let head: String
-        if let charset, let decoded = String(data: prefix, encoding: charset) {
+        if let charset, let decoded = TextEncoding.decode(prefix, encoding: charset) {
             head = decoded.lowercased()
         } else {
             head = String(decoding: prefix, as: UTF8.self).lowercased()

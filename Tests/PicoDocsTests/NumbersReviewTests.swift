@@ -1,6 +1,8 @@
 import Foundation
 import Testing
+#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
+#endif
 import ZIPFoundation
 @testable import PicoDocs
 
@@ -44,17 +46,21 @@ import ZIPFoundation
         let result = try await NumbersConverter().convert(Self.workbook(name: name), info: StreamInfo(detectedFormat: .numbers))
         #expect(result.sections.first?.sheetName == name)
         #expect(result.sections.first?.title == name)
+        #if canImport(Darwin)
         let parsed = try AttributedString(markdown: result.markdown())
         #expect(String(parsed.characters).hasPrefix(name))
+        #endif
         #expect(try DocumentRenderer.render(result, to: .plaintext).hasPrefix(name + "\n\n"))
     }
 
+    #if canImport(Darwin)
     @Test(arguments: ["AT&amp;T", "&#35;", "&copy;"])
     func entityLikeSheetNamesRemainLiteral(_ name: String) async throws {
         let result = try await NumbersConverter().convert(Self.workbook(name: name), info: StreamInfo(detectedFormat: .numbers))
         let parsed = try AttributedString(markdown: result.markdown())
         #expect(String(parsed.characters).hasPrefix(name))
     }
+    #endif
 
     @Test func emptyAndUnsupportedOnlySheetsRetainNamesAndOrder() async throws {
         typealias B = PagesConverterTests
@@ -77,7 +83,9 @@ import ZIPFoundation
     @Test(arguments: [" Sheet ", "\tSheet\t", " \tSheet\t "])
     func sheetBoundaryWhitespaceStaysLiteral(_ name: String) async throws {
         let result = try await NumbersConverter().convert(Self.workbook(name: name), info: StreamInfo(detectedFormat: .numbers))
+        #if canImport(Darwin)
         #expect(String(try AttributedString(markdown: result.markdown()).characters).hasPrefix(name))
+        #endif
         #expect(try DocumentRenderer.render(result, to: .plaintext).hasPrefix(name + "\n\n"))
     }
 
@@ -120,7 +128,9 @@ import ZIPFoundation
     @Test(arguments: ["AT&amp;T", "&copy;", "&#35;", "\\&copy;"])
     func entityLikeCellValuesRemainLiteral(_ value: String) async throws {
         let result = try await NumbersConverter().convert(Self.workbook(cellValue: value), info: StreamInfo(detectedFormat: .numbers))
+        #if canImport(Darwin)
         #expect(String(try AttributedString(markdown: result.markdown()).characters).contains(value))
+        #endif
         #expect(try DocumentRenderer.render(result, to: .plaintext).contains(value))
         #expect(try DocumentRenderer.render(result, to: .html).contains(value.replacingOccurrences(of: "&", with: "&amp;")))
     }
