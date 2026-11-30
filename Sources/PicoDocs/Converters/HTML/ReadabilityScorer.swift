@@ -528,28 +528,203 @@ enum ReadabilityScorer {
             return candidate
         }
 
+        let expanded = isSemanticArticle(candidate) ? nil : expandedArticleScope(from: root)
         let threshold = max(10.0, topScore * 0.2)
+        pruneArticleSiblings(in: root, anchor: anchor, threshold: threshold, scores: scores,
+                             minTextLength: minSiblingTextLength, expanding: false)
+        guard let expanded else { return root }
+        var branch = root
+        while branch !== expanded.root, let parent = branch.parent() {
+            pruneArticleSiblings(in: parent, anchor: branch, threshold: threshold, scores: scores,
+                                 minTextLength: minSiblingTextLength, expanding: true,
+                                 matchingPeers: parent === expanded.root ? expanded.matchingPeers : nil)
+            branch = parent
+        }
+        return branch
+    }
 
+    private static func pruneArticleSiblings(
+        in root: Element, anchor: Element?, threshold: Double, scores: [ObjectIdentifier: Double],
+        minTextLength: Int, expanding: Bool, matchingPeers: Set<ObjectIdentifier>? = nil
+    ) {
+        let keepInlineProse = expanding && matchingPeers == nil
+            && recoveryProseTags.contains(root.tagName().lowercased())
+            && proseLength(in: root, excluding: anchor) >= 25
         // Prune at the node level: drop non-qualifying element children and loose
         // non-blank text nodes (HTMLToMarkdown renders text nodes directly, so a
         // bare "Advertisement" string between blocks would otherwise leak). The
         // anchor and qualifying element siblings stay in their original order.
         for child in root.getChildNodes() {
             if let element = child as? Element {
-                if element === anchor { continue }
-                if !keepAsArticleContent(element, threshold: threshold, scores: scores, minTextLength: minSiblingTextLength) {
+                if element === anchor || (keepInlineProse && !element.isBlock()) { continue }
+                let keepsContent = keepAsArticleContent(element, threshold: threshold, scores: scores, minTextLength: minTextLength)
+                if !keepsContent || (expanding && !isRecoveredContent(element, matchingPeers: matchingPeers)) {
                     try? element.remove()
+                } else if expanding {
+                    pruneRelatedLinks(in: element)
                 }
             } else if let textNode = child as? TextNode {
                 // MathJax can leave parts of a sentence as loose text next to
                 // an equation, outside the surrounding paragraph tags.
-                if !textNode.getWholeText().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                if !keepInlineProse, !textNode.getWholeText().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                    !isBesideEquation(textNode) {
                     try? textNode.remove()
                 }
             }
         }
-        return root
+    }
+
+    /// A recovered prose wrapper can contain a nested related-links module.
+    private static func pruneRelatedLinks(in root: Element) {
+        var pending = [root]
+        while let element = pending.popLast() {
+            for child in element.children().array() {
+                let signature = (attr(child, "class") + " " + attr(child, "id")).lowercased()
+                if child.isBlock(), signature.contains("related"), linkDensity(child) >= 0.5 {
+                    try? child.remove()
+                } else {
+                    pending.append(child)
+                }
+            }
+        }
+    }
+
+    private static func isRecoveredContent(_ element: Element, matchingPeers: Set<ObjectIdentifier>?) -> Bool {
+        let tag = element.tagName().lowercased()
+        if unconditionalKeepTags.contains(tag) || equationTags.contains(tag) { return true }
+        if let matchingPeers, !matchingPeers.contains(ObjectIdentifier(element)) { return false }
+        return hasProse(in: [element], minimumLength: 25)
+    }
+
+    private struct ArticleExpansion {
+        let root: Element
+        let matchingPeers: Set<ObjectIdentifier>?
+    }
+
+    /// A dominant paragraph can be several wrappers away from the surrounding
+    /// article. Look for a marked article or a run of similarly structured
+    /// prose sections before pruning the candidate's siblings.
+    private static func expandedArticleScope(from initial: Element) -> ArticleExpansion? {
+        var semanticBoundary: Element? = initial
+        while let ancestor = semanticBoundary, !isSemanticArticle(ancestor) {
+            semanticBoundary = ancestor.parent()
+        }
+        guard semanticBoundary !== initial else { return nil }
+        let insideArticle = semanticBoundary != nil
+        var branch = initial
+        // Widen for substantial missing prose, without admitting a brief
+        // neighboring module to an otherwise complete extraction.
+        let minimumGain = max(minArticleTextLength, text(initial).count / 4)
+        for _ in 0..<8 {
+            guard let parent = branch.parent(),
+                  !["body", "html"].contains(parent.tagName().lowercased()) else { break }
+            let semantic = parent === semanticBoundary
+            let signature = (attr(parent, "class") + " " + attr(parent, "id")).lowercased()
+            let names = signature.split { !$0.isLetter && !$0.isNumber }
+            let named = isNamedArticle(parent) && (names.contains("body") || names.contains("content"))
+            if semantic || named {
+                if !containsMultipleArticles(parent, insideArticle: insideArticle),
+                   hasProse(in: [parent], excluding: initial, minimumLength: minimumGain) {
+                    return ArticleExpansion(root: parent, matchingPeers: nil)
+                }
+            } else {
+                let peers = matchingProseSiblings(of: branch, in: parent)
+                if peers.count >= 2, !containsMultipleArticles(parent, insideArticle: insideArticle),
+                   hasProse(in: [branch] + peers, excluding: initial, minimumLength: minimumGain) {
+                    return ArticleExpansion(root: parent, matchingPeers: Set(peers.map(ObjectIdentifier.init)))
+                }
+            }
+            // A marked article bounds the selected story even when it has
+            // too little additional content to justify widening.
+            if semantic { break }
+            branch = parent
+        }
+        return nil
+    }
+
+    private static func matchingProseSiblings(of branch: Element, in parent: Element) -> [Element] {
+        let tag = branch.tagName().lowercased()
+        let classes = Set(attr(branch, "class").split(whereSeparator: \.isWhitespace))
+        guard ["div", "section"].contains(tag), !classes.isEmpty else { return [] }
+        return parent.children().array().filter { sibling in
+            sibling !== branch && sibling.tagName().lowercased() == tag
+                && Set(attr(sibling, "class").split(whereSeparator: \.isWhitespace)) == classes
+                && text(sibling).count >= 25 && linkDensity(sibling) < 0.25
+        }
+    }
+
+    private static func containsMultipleArticles(_ root: Element, insideArticle: Bool) -> Bool {
+        let articles = (try? root.select("article, [role=article]"))?.array() ?? []
+        // A nonsemantic wrapper can still be inside the selected article.
+        let enclosingCount = insideArticle ? 1 : 0
+        return enclosingCount + articles.lazy.filter { $0 !== root }.prefix(2).count > 1
+    }
+
+    private static let recoveryProseTags: Set<String> = ["p", "pre", "li", "blockquote"]
+    private static let nonNarrativeTags: Set<String> = ["header", "footer", "figure", "figcaption"]
+
+    private static func hasProse(in roots: [Element], excluding initial: Element? = nil, minimumLength: Int) -> Bool {
+        var containingInitial: Set<ObjectIdentifier> = []
+        var ancestor = initial?.parent()
+        while let element = ancestor {
+            containingInitial.insert(ObjectIdentifier(element))
+            if element === roots.first { break }
+            ancestor = element.parent()
+        }
+
+        var pending = roots
+        var length = 0
+        while let element = pending.popLast() {
+            let tag = element.tagName().lowercased()
+            if element === initial || nonNarrativeTags.contains(tag) { continue }
+            if recoveryProseTags.contains(tag) {
+                let excluded = containingInitial.contains(ObjectIdentifier(element)) ? initial : nil
+                length += min(proseLength(in: element, excluding: excluded), minimumLength)
+                if length >= minimumLength { return true }
+            } else {
+                pending.append(contentsOf: element.children().array())
+            }
+        }
+        return false
+    }
+
+    private static func proseLength(in element: Element, excluding initial: Element?) -> Int {
+        guard let initial else {
+            let length = text(element).count
+            return length >= 25 && linkDensity(element) < 0.25 ? length : 0
+        }
+
+        // A list item or block quote may contain the selected subtree. Measure
+        // both text and link density on the remaining material in that case.
+        var prose = ""
+        var links = ""
+        var pending: [(node: Node, linked: Bool, closeBlock: Bool)] = [(element, false, false)]
+        while let entry = pending.popLast() {
+            if entry.closeBlock || entry.node === initial {
+                prose.append(" ")
+                if entry.linked { links.append(" ") }
+            } else if let textNode = entry.node as? TextNode {
+                let value = textNode.getWholeText()
+                prose.append(value)
+                if entry.linked { links.append(value) }
+            } else if let child = entry.node as? Element {
+                let tag = child.tagName().lowercased()
+                if nonNarrativeTags.contains(tag) { continue }
+                let linked = entry.linked || tag == "a"
+                if child.isBlock() || tag == "br" {
+                    prose.append(" ")
+                    if linked { links.append(" ") }
+                    pending.append((child, linked, true))
+                }
+                if tag == "a" { links.append(" ") }
+                for nested in child.getChildNodes().reversed() {
+                    pending.append((nested, linked, false))
+                }
+            }
+        }
+        let length = StringUtil.normaliseWhitespace(prose).trimmingCharacters(in: .whitespacesAndNewlines).count
+        let linkLength = StringUtil.normaliseWhitespace(links).trimmingCharacters(in: .whitespacesAndNewlines).count
+        return length >= 25 && Double(linkLength) / Double(length) < 0.25 ? length : 0
     }
 
     /// Returns the `<table>` enclosing a table-structure element (or the element
