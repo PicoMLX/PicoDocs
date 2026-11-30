@@ -24,9 +24,11 @@ struct PowerPointTwelfthStackReviewTests {
         for text in ["-", "--", "---"] {
             let shape = B.shape(placeholder: nil, paragraphs: ["<a:p><a:r><a:t>Heading</a:t></a:r><a:br/><a:r><a:t>\(text)</a:t></a:r></a:p>"])
             let result = try await PowerPointConverter().convert(B.deck(slides: [.init(file: "s.xml", shapes: shape)]), info: StreamInfo(detectedFormat: .pptx))
+            #if canImport(Darwin)
             let attributed = try AttributedString(markdown: result.markdown())
             let headings = attributed.runs.contains { $0.presentationIntent?.components.contains { if case .header = $0.kind { return true }; return false } == true }
             #expect(!headings)
+            #endif
             #expect(try DocumentRenderer.render(result, to: .plaintext).contains(text))
         }
     }

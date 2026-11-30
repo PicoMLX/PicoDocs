@@ -171,7 +171,10 @@ public enum ContentTypeDetector {
             }
         } catch Stop.prefixComplete { /* enough input for the routing hint */ }
         catch { return false }
-        guard !Task.isCancelled else { return false }
+        // Some XMLParser implementations report a start element before its
+        // closing delimiter or omit declaration callbacks. Validate the bounded
+        // preamble and complete start tag before using the namespace callback.
+        guard PowerPointXML.lexicalPreflight(prefix, stopsAfterRootStart: true) else { return false }
         let parser = XMLParser(data: prefix)
         let root = PresentationRootSniffer()
         parser.delegate = root

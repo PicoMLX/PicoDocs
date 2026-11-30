@@ -32,8 +32,10 @@ struct PowerPointEleventhStackReviewTests {
     @Test func literalEqualsUnderlinesNeverBecomeHeadings() async throws {
         let shape = B.shape(placeholder: nil, paragraphs: ["<a:p><a:r><a:t>Heading</a:t></a:r><a:br/><a:r><a:t>===</a:t></a:r></a:p>"])
         let result = try await PowerPointConverter().convert(B.deck(slides: [.init(file: "s.xml", shapes: shape)]), info: StreamInfo(detectedFormat: .pptx))
+        #if canImport(Darwin)
         let attributed = try AttributedString(markdown: result.markdown())
         #expect(!attributed.runs.contains { $0.presentationIntent?.components.contains { if case .header = $0.kind { return true }; return false } == true })
+        #endif
         #expect(try DocumentRenderer.render(result, to: .plaintext).contains("==="))
     }
     @Test func themeShapeFillsUseThemeRelationships() async throws {
@@ -91,10 +93,23 @@ struct PowerPointEleventhStackReviewTests {
         let archive = try Archive(data: data, accessMode: .read)
         let package = PowerPointPackage(archive: archive)
         #expect(ContentTypeDetector.sniffPresentationRoot(package, path: "moved.xml", maximumBytes: root.utf8.count))
+        #expect(ContentTypeDetector.sniffPresentationRoot(package, path: "moved.xml", maximumBytes: root.utf8.count + 4))
         #expect(!ContentTypeDetector.sniffPresentationRoot(package, path: "moved.xml", maximumBytes: root.utf8.count - 1))
         let entity = "<!DOCTYPE presentation [<!ENTITY text 'value'>]>" + root + "</p:presentation>"
         let unsafeArchive = try Archive(data: PagesConverterTests.makeZip([("moved.xml", Array(entity.utf8))]), accessMode: .read)
         #expect(!ContentTypeDetector.sniffPresentationRoot(PowerPointPackage(archive: unsafeArchive), path: "moved.xml"))
+    }
+
+
+    @Test func presentationSniffFindsTheRealDelimiterOfAWideRootTag() throws {
+        let root = "<?xml version='1.0' encoding='UTF-16'?><!-- document -->"
+            + "<p:presentation xmlns:p='http://purl.oclc.org/ooxml/presentationml/main' title='a > b'>"
+        let prefix = try #require(root.data(using: .utf16))
+        let document = try #require((root + "</p:presentation>").data(using: .utf16))
+        let archive = try Archive(data: PagesConverterTests.makeZip([("wide.xml", Array(document))]), accessMode: .read)
+        let package = PowerPointPackage(archive: archive)
+        #expect(ContentTypeDetector.sniffPresentationRoot(package, path: "wide.xml", maximumBytes: prefix.count))
+        #expect(!ContentTypeDetector.sniffPresentationRoot(package, path: "wide.xml", maximumBytes: prefix.count - 2))
     }
 
 }
