@@ -77,6 +77,31 @@ struct HTMLConversionTests {
         #expect(markdown.contains("![Embedded SVG](data:image/svg+xml;base64,PHN2Zy8+)"))
     }
 
+    @Test("MathML prefers TeX, keeps presentation text, and skips MathJax's visual copy")
+    func mathMLAlternatives() async throws {
+        let markdown = try await fullBodyMarkdown(#"""
+        <html><body>
+        <p>Answer <math alttext="x^2"><mtext>fallback</mtext></math>.</p>
+        <mjx-container display="true">
+          <mjx-math aria-hidden="true"><mtext>visual copy</mtext></mjx-math>
+          <mjx-assistive-mml>
+            <math alttext="secondary"><semantics>
+              <mtext>fallback</mtext><annotation encoding="application/x-tex">\frac{1}{2}</annotation>
+            </semantics></math>
+          </mjx-assistive-mml>
+        </mjx-container>
+        <p><math><semantics><mrow><mi>a</mi><mo>≤</mo><mn>2</mn></mrow><annotation>semantics copy</annotation></semantics></math></p>
+        </body></html>
+        """#)
+        #expect(markdown.contains("Answer $x^2$."))
+        #expect(markdown.components(separatedBy: #"$$\frac{1}{2}$$"#).count - 1 == 1)
+        #expect(markdown.components(separatedBy: "a≤2").count - 1 == 1)
+        #expect(!markdown.contains("fallback"))
+        #expect(!markdown.contains("secondary"))
+        #expect(!markdown.contains("visual copy"))
+        #expect(!markdown.contains("semantics copy"))
+    }
+
     @Test("Tables render as Markdown pipe tables")
     func tables() async throws {
         let md = try await fullBodyMarkdown(

@@ -66,6 +66,19 @@ struct CorpusTests {
         #expect(markdown.components(separatedBy: "![performance.jpg](").count - 1 == 2)
     }
 
+    @Test("Mozilla's MathJax fixture preserves equations and the prose around them", arguments: [true, false])
+    func readabilityMathJax(_ enhanceReadability: Bool) async throws {
+        let data = try Fixture.corpusData("readability/mathjax.html")
+        let markdown = try await PicoDocsEngine.export(
+            data: data, filename: "mathjax.html", to: .markdown, enhanceReadability: enhanceReadability
+        )
+        #expect(markdown.contains("When"))
+        #expect(markdown.contains("a ≠ 0, there are two solutions to"))
+        #expect(markdown.components(separatedBy: "a ≠ 0").count - 1 == 1)
+        let display = "\n\nx = − b ± b 2 − 4 a c 2 a .\n\n"
+        #expect(markdown.components(separatedBy: display).count - 1 == 1)
+    }
+
     private static func markdown(_ path: String) async throws -> String {
         let data = try Fixture.corpusData(path)
         let result = try await PicoDocsEngine.convert(data: data, filename: (path as NSString).lastPathComponent)

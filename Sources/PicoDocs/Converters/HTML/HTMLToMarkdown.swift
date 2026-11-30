@@ -128,6 +128,23 @@ enum HTMLToMarkdown {
             let src = canonicalDestination(absolute.isEmpty ? source : absolute)
             out += "![\(alt)](\(src))"
 
+        case "math", "mjx-container":
+            guard let math = accessibleMath(element) else {
+                renderChildren(of: element, into: &out, preserveWhitespace: preserveWhitespace, inList: inList, depth: depth)
+                return
+            }
+            let content = mathContent(math)
+            guard !content.text.isEmpty else { return }
+            let display = [element, math, math.parent()].compactMap { $0 }.contains {
+                let value = ((try? $0.attr("display")) ?? "").lowercased()
+                return value == "block" || value == "true"
+            }
+            let delimiter = display ? "$$" : "$"
+            let formula = content.isTeX
+                ? delimiter + content.text + delimiter
+                : escapeLiteral(content.text, blockSyntax: inList)
+            out += display ? "\n\n\(formula)\n\n" : formula
+
         case "ul", "ol":
             let list = renderList(element, ordered: element.tagName().lowercased() == "ol", depth: depth)
             guard !list.isEmpty else { return }
@@ -172,12 +189,47 @@ enum HTMLToMarkdown {
             if let element = node as? Element {
                 let tag = element.tagName().lowercased()
                 if ["script", "style", "noscript", "head", "title", "meta", "link", "svg"].contains(tag) { continue }
+                if let math = accessibleMath(element) {
+                    output += mathContent(math).text
+                    continue
+                }
                 if boundaries.contains(tag) { output += " "; pending.append((node, true)) }
                 if tag == "img" { output += (try? element.attr("alt")) ?? "" }
             }
             pending.append(contentsOf: node.getChildNodes().reversed().map { ($0, false) })
         }
         return output
+    }
+
+    /// MathJax renders a visual copy and keeps the original MathML for assistive
+    /// technology. Use just the latter when both are present.
+    private static func accessibleMath(_ element: Element) -> Element? {
+        switch element.tagName().lowercased() {
+        case "math": return element
+        case "mjx-container": return try? element.select("mjx-assistive-mml math").first()
+        default: return nil
+        }
+    }
+
+    private static func mathContent(_ math: Element) -> (text: String, isTeX: Bool) {
+        let annotation = try? math.select(#"annotation[encoding="application/x-tex"]"#).first()?.text(trimAndNormaliseWhitespace: false)
+        for alternative in [annotation ?? "", (try? math.attr("alttext")) ?? ""] {
+            let tex = alternative.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tex.isEmpty { return (tex, true) }
+        }
+
+        // Gather presentation tokens in order, without duplicate semantic
+        // annotations or the original HTML's indentation.
+        var pending = Array(math.getChildNodes().reversed())
+        var text = ""
+        while let node = pending.popLast() {
+            if let literal = node as? TextNode { text += literal.getWholeText() }
+            if let element = node as? Element {
+                guard !["annotation", "annotation-xml", "script", "style"].contains(element.tagName()) else { continue }
+                pending.append(contentsOf: element.getChildNodes().reversed())
+            }
+        }
+        return (collapseWhitespace(text).trimmingCharacters(in: .whitespacesAndNewlines), false)
     }
 
     private static func canonicalDestination(_ url: String) -> String {
