@@ -50,19 +50,20 @@ enum HTMLToMarkdown {
         }
     }
 
-    /// Renders an element's children to a trimmed inline string (whitespace
-    /// collapsed — used for headings, links, emphasis, etc.).
+    /// Renders inline Markdown with prose whitespace collapsed and code
+    /// spacing preserved.
     private static func inlineString(_ element: Element, inList: Bool, depth: Int, ocrProjection: Bool) -> String {
         var s = ""
         renderChildren(of: element, into: &s, inList: inList, depth: depth, ocrProjection: ocrProjection)
-        return collapseWhitespace(consumeListBoundaries(s)).trimmingCharacters(in: .whitespaces)
+        return consumeListBoundaries(s, flattenInline: true).trimmingCharacters(in: .whitespaces)
     }
 
     /// Flattened contexts cannot carry block metadata. Literal source text is
     /// already escaped; semantic code must retain a marker-looking literal.
-    private static func consumeListBoundaries(_ markdown: String) -> String {
-        MarkdownTableCell.mapCodeSpans(markdown, code: { $0 }, plain: {
-            $0.replacingOccurrences(of: MarkdownLiteral.listRestartBoundary, with: "")
+    private static func consumeListBoundaries(_ markdown: String, flattenInline: Bool = false) -> String {
+        MarkdownTableCell.mapCodeSpans(markdown, code: { $0 }, plain: { plain in
+            let text = plain.replacingOccurrences(of: MarkdownLiteral.listRestartBoundary, with: "")
+            return flattenInline ? collapseWhitespace(text) : text
         })
     }
 
@@ -132,8 +133,10 @@ enum HTMLToMarkdown {
                 renderChildren(of: element, into: &out, preserveWhitespace: true, inList: inList,
                                depth: depth, ocrProjection: ocrProjection)
             } else {
-                let t = (try? element.text(trimAndNormaliseWhitespace: false)) ?? ""
-                if !t.isEmpty { out += MarkdownLiteral.inlineCode(t) }
+                let literal = (try? element.text(trimAndNormaliseWhitespace: false)) ?? ""
+                // Fold each line ending before choosing CommonMark padding.
+                let code = MarkdownBlockParser.normalizedLineEndings(literal).replacingOccurrences(of: "\n", with: " ")
+                if !code.isEmpty { out += MarkdownLiteral.inlineCode(code) }
             }
 
         case "pre":
@@ -334,16 +337,9 @@ enum HTMLToMarkdown {
             let cells = tr.children().array().filter { ["td", "th"].contains($0.tagName().lowercased()) }
             guard !cells.isEmpty else { continue }
             rows.append(cells.map { cell in
-                // Render the cell's children through the walker so inline links /
-                // images / emphasis survive; collapse to a single line (table
-                // cells can't contain newlines) and escape pipes.
-                var rendered = ""
-                renderChildren(of: cell, into: &rendered, inList: inList, depth: depth, ocrProjection: ocrProjection)
-                // A table cell flattens block structure to inline text. Consume
-                // generated list metadata before that marker can become visible.
-                rendered = consumeListBoundaries(rendered)
-                return MarkdownTableCell.escapeCanonicalDelimiters(
-                    collapseWhitespace(rendered).trimmingCharacters(in: .whitespaces)
+                // Flatten the inline markup before adding table-specific pipe escapes.
+                MarkdownTableCell.escapeCanonicalDelimiters(
+                    inlineString(cell, inList: inList, depth: depth, ocrProjection: ocrProjection)
                 )
             })
         }

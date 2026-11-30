@@ -241,6 +241,49 @@ struct OCRTests {
         #expect(try DocumentRenderer.render(result, to: .html).contains("<code>\(escaped)</code>"))
     }
 
+    @Test func structuredOCRKeepsCodeInHeadingsEmphasisLinksAndTables() async throws {
+        let source = #"""
+        # Run `print("a  b")`
+
+        **Status `  x  `.** *Result `red  blue`.* [Open `x  y`](https://docs.example/code).
+
+        | Value |
+        | --- |
+        | `left  \|  right` |
+        """#
+        let data = Self.pngData(Self.makeTextImage("Scan"))
+        let registry = DocumentConverterRegistry().registering(ImageOCRConverter(ocr: StructuredOCR(markdown: source)))
+        let result = try await PicoDocsEngine.convert(data: data, filename: "code.png", registry: registry)
+        let markdown = result.markdown()
+        #expect(markdown.contains(#"# Run `print("a  b")`"#))
+        #expect(markdown.contains("**Status `  x  `.**"))
+        #expect(markdown.contains("*Result `red  blue`.*"))
+        #expect(markdown.contains("[Open `x  y`](https://docs.example/code)"))
+        #expect(markdown.contains(#"| `left  \|  right` |"#))
+
+        let plaintext = try DocumentRenderer.render(result, to: .plaintext)
+        for literal in [#"print("a  b")"#, "Status  x .", "red  blue", "Open x  y", "left  |  right"] {
+            #expect(plaintext.contains(literal))
+        }
+
+        let html = try DocumentRenderer.render(result, to: .html)
+        #expect(html.contains("<h1>Run <code>print(&quot;a  b&quot;)</code></h1>"))
+        #expect(html.contains("<strong>Status <code> x </code>.</strong>"))
+        #expect(html.contains("<em>Result <code>red  blue</code>.</em>"))
+        #expect(html.contains(#"<a href="https://docs.example/code">Open <code>x  y</code></a>"#))
+        #expect(html.contains("<td><code>left  |  right</code></td>"))
+    }
+
+    @Test func HTMLInlineCodeLineEndingsStayWithinTheirHeadingAndCell() async throws {
+        let source = "<h1>Run <code>\na  b\nc\n</code></h1><table><tr><td><code>x  y\r\nz</code></td></tr></table>"
+        let result = try await PicoDocsEngine.convert(data: Data(source.utf8), filename: "code.html", enhanceReadability: false)
+        #expect(result.markdown().contains("# Run `  a  b c  `"))
+        #expect(result.markdown().contains("| `x  y z` |"))
+        let html = try DocumentRenderer.render(result, to: .html)
+        #expect(html.contains("<h1>Run <code> a  b c </code></h1>"))
+        #expect(html.contains("<th><code>x  y z</code></th>"))
+    }
+
     @Test func structuredOCRPreservesGeneratedFootnotesAndSafeFormatting() throws {
         let source = #"""
         Revenue[^note] and costs[^note]. [Ordinary jump](#fn-note). Literal \[^note\] and `[^note]`.
