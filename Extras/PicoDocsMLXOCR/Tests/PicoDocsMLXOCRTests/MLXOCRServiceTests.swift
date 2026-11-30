@@ -35,6 +35,26 @@ struct MLXOCRServiceTests {
         #expect(!result.contains("internal output"))
     }
 
+    @Test func preformattedModelTableKeepsBothRowsAndFollowingText() async throws {
+        let source = """
+        <table><tr><th>Kind</th><th>Value</th></tr>
+        <tr><td>First</td><td><pre><code>a  | b
+        c</code></pre></td></tr>
+        <tr><td>Second</td><td><code>x  y</code></td></tr></table>
+
+        Following text.
+        """
+        let markdown = try await MLXOCRService.structuredMarkdown(source)
+        let table = #"""
+        | Kind | Value |
+        | --- | --- |
+        | First | `a  \| b c` |
+        | Second | `x  y` |
+        """#
+        #expect(markdown.contains(table))
+        #expect(markdown.hasSuffix("Following text."))
+    }
+
     @Test func literalMarkupSurvivesInlineAndFencedCode() throws {
         #expect(try MLXOCRService.plainText("ID `<account>` and <limit>") == "ID <account> and <limit>")
         for fence in ["```html", "~~~html"] {

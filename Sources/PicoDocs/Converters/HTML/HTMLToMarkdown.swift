@@ -42,19 +42,21 @@ enum HTMLToMarkdown {
 
     private static func renderChildren(
         of node: Node, into out: inout String, preserveWhitespace: Bool = false, inList: Bool = false,
-        depth: Int = 0, ocrProjection: Bool = false
+        depth: Int = 0, ocrProjection: Bool = false, inTableCell: Bool = false
     ) {
         for child in node.getChildNodes() {
             render(child, into: &out, preserveWhitespace: preserveWhitespace, inList: inList,
-                   depth: depth + 1, ocrProjection: ocrProjection)
+                   depth: depth + 1, ocrProjection: ocrProjection, inTableCell: inTableCell)
         }
     }
 
     /// Renders inline Markdown with prose whitespace collapsed and code
     /// spacing preserved.
-    private static func inlineString(_ element: Element, inList: Bool, depth: Int, ocrProjection: Bool) -> String {
+    private static func inlineString(
+        _ element: Element, inList: Bool, depth: Int, ocrProjection: Bool, inTableCell: Bool
+    ) -> String {
         var s = ""
-        renderChildren(of: element, into: &s, inList: inList, depth: depth, ocrProjection: ocrProjection)
+        renderChildren(of: element, into: &s, inList: inList, depth: depth, ocrProjection: ocrProjection, inTableCell: inTableCell)
         return consumeListBoundaries(s, flattenInline: true).trimmingCharacters(in: .whitespaces)
     }
 
@@ -69,7 +71,7 @@ enum HTMLToMarkdown {
 
     private static func render(
         _ node: Node, into out: inout String, preserveWhitespace: Bool = false, inList: Bool = false,
-        depth: Int = 0, ocrProjection: Bool = false
+        depth: Int = 0, ocrProjection: Bool = false, inTableCell: Bool = false
     ) {
         // Bound semantic recursion while retaining all visible text from an
         // unusually deep subtree. The fallback traversal itself is iterative.
@@ -110,7 +112,7 @@ enum HTMLToMarkdown {
 
         case "h1", "h2", "h3", "h4", "h5", "h6":
             let level = Int(element.tagName().dropFirst()) ?? 1
-            let text = inlineString(element, inList: inList, depth: depth, ocrProjection: ocrProjection)
+            let text = inlineString(element, inList: inList, depth: depth, ocrProjection: ocrProjection, inTableCell: inTableCell)
             if !text.isEmpty { out += "\n\n\(String(repeating: "#", count: level)) \(text)\n\n" }
 
         case "br":
@@ -120,33 +122,37 @@ enum HTMLToMarkdown {
             out += "\n\n---\n\n"
 
         case "strong", "b":
-            let t = inlineString(element, inList: inList, depth: depth, ocrProjection: ocrProjection)
+            let t = inlineString(element, inList: inList, depth: depth, ocrProjection: ocrProjection, inTableCell: inTableCell)
             if !t.isEmpty { out += "**\(t)**" }
 
         case "em", "i":
-            let t = inlineString(element, inList: inList, depth: depth, ocrProjection: ocrProjection)
+            let t = inlineString(element, inList: inList, depth: depth, ocrProjection: ocrProjection, inTableCell: inTableCell)
             if !t.isEmpty { out += "*\(t)*" }
 
         case "code":
             if element.parent()?.tagName().lowercased() == "pre" {
-                // The enclosing pre element supplies the code fence.
+                // The enclosing pre element supplies the code markup.
                 renderChildren(of: element, into: &out, preserveWhitespace: true, inList: inList,
-                               depth: depth, ocrProjection: ocrProjection)
+                               depth: depth, ocrProjection: ocrProjection, inTableCell: inTableCell)
             } else {
                 let literal = (try? element.text(trimAndNormaliseWhitespace: false)) ?? ""
-                // Fold each line ending before choosing CommonMark padding.
-                let code = MarkdownBlockParser.normalizedLineEndings(literal).replacingOccurrences(of: "\n", with: " ")
-                if !code.isEmpty { out += MarkdownLiteral.inlineCode(code) }
+                out += inlineCode(literal)
             }
 
         case "pre":
             var content = ""
-            renderChildren(of: element, into: &content, preserveWhitespace: true, inList: inList, depth: depth, ocrProjection: ocrProjection)
-            let fence = MarkdownLiteral.codeFence(content, minimum: 3, checkCancellation: {})
-            out += "\n\n\(fence)\n\(content)\n\(fence)\n\n"
+            renderChildren(of: element, into: &content, preserveWhitespace: true, inList: inList,
+                           depth: depth, ocrProjection: ocrProjection, inTableCell: inTableCell)
+            if inTableCell {
+                // Pipe tables require one line per row.
+                if !content.isEmpty { out += "\n\n" + inlineCode(content) + "\n\n" }
+            } else {
+                let fence = MarkdownLiteral.codeFence(content, minimum: 3, checkCancellation: {})
+                out += "\n\n\(fence)\n\(content)\n\(fence)\n\n"
+            }
 
         case "a":
-            let text = inlineString(element, inList: inList, depth: depth, ocrProjection: ocrProjection)
+            let text = inlineString(element, inList: inList, depth: depth, ocrProjection: ocrProjection, inTableCell: inTableCell)
             let href = canonicalDestination(resolvedURL(element, attribute: "href"))
             out += (href.isEmpty || text.isEmpty) ? text : "[\(text)](\(href))"
 
@@ -159,7 +165,7 @@ enum HTMLToMarkdown {
             out += "![\(alt)](\(src))"
 
         case "ul", "ol":
-            let list = renderList(element, ordered: tag == "ol", depth: depth, ocrProjection: ocrProjection)
+            let list = renderList(element, ordered: tag == "ol", depth: depth, ocrProjection: ocrProjection, inTableCell: inTableCell)
             guard !list.isEmpty else { return }
             // Each semantic element starts a distinct list, including lists in
             // transparent containers or adjacent child lists inside one item.
@@ -169,7 +175,8 @@ enum HTMLToMarkdown {
 
         case "blockquote":
             var inner = ""
-            renderChildren(of: element, into: &inner, preserveWhitespace: preserveWhitespace, inList: inList, depth: depth, ocrProjection: ocrProjection)
+            renderChildren(of: element, into: &inner, preserveWhitespace: preserveWhitespace, inList: inList,
+                           depth: depth, ocrProjection: ocrProjection, inTableCell: inTableCell)
             let quoted = normalizeBlankLines(consumeListBoundaries(inner))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .components(separatedBy: "\n")
@@ -183,7 +190,7 @@ enum HTMLToMarkdown {
 
         case "p" where ocrProjection:
             var paragraph = ""
-            renderChildren(of: element, into: &paragraph, inList: inList, depth: depth, ocrProjection: true)
+            renderChildren(of: element, into: &paragraph, inList: inList, depth: depth, ocrProjection: true, inTableCell: inTableCell)
             let lines = paragraph.components(separatedBy: "\n").map { line in
                 // Only generated inline code can start with an unescaped tick
                 // in these paragraphs. Actual code blocks use the pre path.
@@ -194,12 +201,21 @@ enum HTMLToMarkdown {
 
         case "p", "div", "section", "article", "main", "header", "footer", "figure", "figcaption":
             out += "\n\n"
-            renderChildren(of: element, into: &out, preserveWhitespace: preserveWhitespace, inList: inList, depth: depth, ocrProjection: ocrProjection)
+            renderChildren(of: element, into: &out, preserveWhitespace: preserveWhitespace, inList: inList,
+                           depth: depth, ocrProjection: ocrProjection, inTableCell: inTableCell)
             out += "\n\n"
 
         default:
-            renderChildren(of: element, into: &out, preserveWhitespace: preserveWhitespace, inList: inList, depth: depth, ocrProjection: ocrProjection)
+            renderChildren(of: element, into: &out, preserveWhitespace: preserveWhitespace, inList: inList,
+                           depth: depth, ocrProjection: ocrProjection, inTableCell: inTableCell)
         }
+    }
+
+    private static func inlineCode(_ literal: String) -> String {
+        guard !literal.isEmpty else { return "" }
+        // Fold each line ending before choosing CommonMark padding.
+        let code = MarkdownBlockParser.normalizedLineEndings(literal).replacingOccurrences(of: "\n", with: " ")
+        return MarkdownLiteral.inlineCode(code)
     }
 
     private static func footnoteMarker(_ target: String) -> String? {
@@ -303,7 +319,9 @@ enum HTMLToMarkdown {
             && source[source.index(after: separator)...].utf8.count < 133
     }
 
-    private static func renderList(_ element: Element, ordered: Bool, depth: Int, ocrProjection: Bool) -> String {
+    private static func renderList(
+        _ element: Element, ordered: Bool, depth: Int, ocrProjection: Bool, inTableCell: Bool
+    ) -> String {
         func ordinal(_ node: Element, attribute: String) -> Int? {
             guard let raw = try? node.attr(attribute),
                   let value = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -315,7 +333,7 @@ enum HTMLToMarkdown {
         var index = ordered ? ordinal(element, attribute: "start") ?? 1 : 1
         for child in element.children().array() where child.tagName().lowercased() == "li" {
             var itemBody = ""
-            renderChildren(of: child, into: &itemBody, inList: true, depth: depth, ocrProjection: ocrProjection)
+            renderChildren(of: child, into: &itemBody, inList: true, depth: depth, ocrProjection: ocrProjection, inTableCell: inTableCell)
             let text = normalizeBlankLines(itemBody).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { continue }
             if ordered, let value = ordinal(child, attribute: "value") { index = value }
@@ -339,7 +357,7 @@ enum HTMLToMarkdown {
             rows.append(cells.map { cell in
                 // Flatten the inline markup before adding table-specific pipe escapes.
                 MarkdownTableCell.escapeCanonicalDelimiters(
-                    inlineString(cell, inList: inList, depth: depth, ocrProjection: ocrProjection)
+                    inlineString(cell, inList: inList, depth: depth, ocrProjection: ocrProjection, inTableCell: true)
                 )
             })
         }
