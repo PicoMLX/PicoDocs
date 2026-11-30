@@ -37,8 +37,11 @@
 //    }
 //
 
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
+import ZIPFoundation
 
 enum ExternalDocxFixture {
 
@@ -51,19 +54,24 @@ enum ExternalDocxFixture {
     /// across bold and italic runs, a line break, references and multi-byte
     /// and combining text, a bullet list, a flattened table, repeated text.
     static func textutilReport() throws -> Data {
-        try decode(reportBase64, sha256: "dd3c1dfb8d5941b25daa8586a6c90114c852b7f93ae66aac99dc98d93c477fa3", name: "textutil-report.docx")
+        try decode(reportBase64, crc32: 0xf91ece23, sha256: "dd3c1dfb8d5941b25daa8586a6c90114c852b7f93ae66aac99dc98d93c477fa3", name: "textutil-report.docx")
     }
 
     /// `textutil-tabs.docx`: tabs, a line break, font and color runs, accents.
     static func textutilTabs() throws -> Data {
-        try decode(tabsBase64, sha256: "dbdb0649d39c1d66fb24b02d04f6f68eca84cbf90c60ec644d940b7c1b21f2fb", name: "textutil-tabs.docx")
+        try decode(tabsBase64, crc32: 0xe68af971, sha256: "dbdb0649d39c1d66fb24b02d04f6f68eca84cbf90c60ec644d940b7c1b21f2fb", name: "textutil-tabs.docx")
     }
 
-    private static func decode(_ base64: String, sha256: String, name: String) throws -> Data {
+    private static func decode(_ base64: String, crc32: CRC32, sha256: String, name: String) throws -> Data {
         guard let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters),
-              SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == sha256 else {
+              data.crc32(checksum: 0) == crc32 else {
             throw Mismatch(name: name)
         }
+        #if canImport(CryptoKit)
+        guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == sha256 else {
+            throw Mismatch(name: name)
+        }
+        #endif
         return data
     }
 
