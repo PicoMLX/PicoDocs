@@ -27,6 +27,7 @@ These fixtures and reference outputs come from the upstream commits below. `Corp
 | `pdfjs/hello_world_rotated.pdf` | `test/pdfs/hello_world_rotated.pdf` | Text across five rotated pages |
 | `pdfjs/Type3WordSpacing.pdf` | `test/pdfs/Type3WordSpacing.pdf` | Type 3 word extraction and spacing, tracked in #110 |
 | `tika/testEPUB.epub` | `tika-parser-miscoffice-module` test documents | Chapter spine order, headings, and lists |
+| `tika/testNumbers2013.numbers` | `tika-parser-apple-module` test documents | Pre-BNC Numbers table storage |
 | `tika/testEXCEL_signed.xlsx` | `tika-parser-microsoft-module` test documents | Workbook with a digital-signature relationship |
 | `numbers-parser/issue-18.numbers` | `tests/data/issue-18.numbers` | SheetJS table and cell strings stored without envelope object references |
 | `tika/testKeynote2018.key` | `tika-parser-apple-module` test documents | Nested index in a zipped Keynote package directory |
