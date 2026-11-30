@@ -167,8 +167,8 @@ enum IWAEditWire {
         return result
     }
 
-    private static func varint(_ length: Int) -> [UInt8] {
-        var value = length
+    static func varint(_ unsignedValue: Int) -> [UInt8] {
+        var value = unsignedValue
         var bytes: [UInt8] = []
         while value >= 128 {
             bytes.append(UInt8(value & 127) | 128)
