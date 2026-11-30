@@ -168,26 +168,21 @@ public struct PagesConverter: DocumentConverter {
             guard !exceeded else { throw PicoDocsError.fileCorrupted }
             return data
         }
-        // Loose layout is `Index/*.iwa`; scope the scan to that path so a stray
-        // outer `.iwa` can't shadow the nested `Index.zip` body below.
-        var indexEntry: Entry?
-        for entry in archive {
-            try componentBudget.scan(entry.path)
-            if entry.path == "Index.zip", indexEntry == nil { indexEntry = entry }
-            guard entry.type == .file, entry.path.hasPrefix("Index/"), entry.path.hasSuffix(".iwa") else { continue }
-            try componentBudget.retainComponent(entry.path)
+        let package = try IWAPackageIndex.scan(archive, budget: &componentBudget)
+        for (path, entry) in package.loose {
+            try componentBudget.retainComponent(path)
             guard let data = try readBounded(archive, entry: entry) else {
-                if entry.path == "Index/Document.iwa" { throw PicoDocsError.fileCorrupted }
+                if path == "Index/Document.iwa" { throw PicoDocsError.fileCorrupted }
                 continue
             }
-            components.append(Component(name: entry.path, bytes: [UInt8](data), isDocument: entry.path == "Index/Document.iwa"))
+            components.append(Component(name: path, bytes: [UInt8](data), isDocument: path == "Index/Document.iwa"))
         }
         if !components.isEmpty { return components }
 
         // Nested layout: the IWA streams live inside Index.zip. If that container
         // is present but can't be read/opened, the file is corrupt — not an
         // unsupported layout — so surface that distinctly.
-        if let indexEntry {
+        if let indexEntry = package.nested {
             // Charging the container to the stream budgets too would reject a
             // container over the per-stream cap and leave a nested package about
             // half the stream bytes of the loose layout.
@@ -200,12 +195,13 @@ public struct PagesConverter: DocumentConverter {
             for entry in inner {
                 try componentBudget.scan(entry.path)
                 guard entry.type == .file, entry.path.hasSuffix(".iwa") else { continue }
-                try componentBudget.retainComponent(entry.path)
+                let isDocument = entry.path == "Document.iwa" || entry.path == "Index/Document.iwa"
+                try componentBudget.retainComponent(isDocument ? "Document.iwa" : entry.path)
                 guard let data = try readBounded(inner, entry: entry) else {
-                    if entry.path == "Document.iwa" { throw PicoDocsError.fileCorrupted }
+                    if isDocument { throw PicoDocsError.fileCorrupted }
                     continue
                 }
-                components.append(Component(name: entry.path, bytes: [UInt8](data), isDocument: entry.path == "Document.iwa"))
+                components.append(Component(name: entry.path, bytes: [UInt8](data), isDocument: isDocument))
             }
         }
         return components
