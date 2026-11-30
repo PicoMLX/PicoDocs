@@ -50,3 +50,29 @@ jobs:
             -destination 'platform=macOS' \
             -derivedDataPath "$RUNNER_TEMP/PicoDocsExample-macOS" \
             CODE_SIGNING_ALLOWED=NO build
+
+  linux:
+    name: Build and test (Linux, Swift 6.3)
+    runs-on: ubuntu-latest
+    container: swift:6.3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: swift --version
+
+      - name: Cache SwiftPM build
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: ${{ runner.os }}-${{ runner.arch }}-swift-6.3-${{ hashFiles('Package.resolved') }}
+
+      - name: Resolve dependencies
+        run: swift package resolve --force-resolved-versions
+
+      - name: Build
+        run: swift build
+
+      - name: Test
+        run: swift test --no-parallel

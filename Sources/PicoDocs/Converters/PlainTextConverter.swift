@@ -31,7 +31,7 @@ public struct PlainTextConverter: DocumentConverter {
     public func convert(_ data: Data, info: StreamInfo) async throws -> ConverterResult {
         let encoding = info.charset ?? .utf8
         // Try the declared encoding, falling back to UTF-8 only when it differs.
-        let decoded = String(data: data, encoding: encoding)
+        let decoded = TextEncoding.decode(data, encoding: encoding)
             ?? (encoding != .utf8 ? String(data: data, encoding: .utf8) : nil)
         guard let text = decoded else {
             // Not decodable as text — defer to another converter.

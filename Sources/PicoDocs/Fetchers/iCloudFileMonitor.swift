@@ -5,6 +5,7 @@
 //  Created by Ronald Mannak on 1/13/25.
 //
 
+#if canImport(Darwin)
 import Foundation
 
 class iCloudFileMonitor {
@@ -37,3 +38,4 @@ class iCloudFileMonitor {
         // Use the status information here
     }
 }
+#endif

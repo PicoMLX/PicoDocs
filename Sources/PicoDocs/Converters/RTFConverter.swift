@@ -23,7 +23,7 @@ public struct RTFConverter: DocumentConverter {
     public func convert(_ data: Data, info: StreamInfo) async throws -> ConverterResult {
         // RTF is a byte-oriented ASCII container (non-ASCII arrives via \uN or
         // \'hh escapes), so decode it losslessly as Latin-1.
-        guard let rtf = String(data: data, encoding: .isoLatin1), !rtf.isEmpty else {
+        guard let rtf = TextEncoding.decode(data, encoding: .isoLatin1), !rtf.isEmpty else {
             throw ConverterError.decodingFailed
         }
         // A valid RTF document begins with the {\rtf signature. When .rtf was
@@ -289,7 +289,7 @@ public struct RTFConverter: DocumentConverter {
                     case "rdblquote": appendText("\u{201D}")
                     case "emspace", "enspace", "qmspace": appendText(" ")
                     case "ansicpg":
-                        if let param, let encoding = Self.encoding(forCodepage: param) {
+                        if let param, let encoding = TextEncoding.encoding(windowsCodepage: param) {
                             ansiEncoding = encoding
                             isDBCS = Self.dbcsCodepages.contains(param)
                         }
@@ -509,7 +509,7 @@ public struct RTFConverter: DocumentConverter {
     /// characters around it — one bad byte can't corrupt a whole run of CJK. The
     /// offending byte still falls back to Windows-1252/Latin-1 so nothing is lost.
     private static func decodeBytes(_ bytes: [UInt8], encoding: String.Encoding) -> String {
-        if let decoded = String(bytes: bytes, encoding: encoding), !decoded.isEmpty {
+        if let decoded = TextEncoding.decode(bytes, encoding: encoding), !decoded.isEmpty {
             return decoded
         }
         var result = ""
@@ -517,10 +517,10 @@ public struct RTFConverter: DocumentConverter {
         let count = bytes.count
         while idx < count {
             if idx + 1 < count,
-               let pair = String(bytes: bytes[idx...(idx + 1)], encoding: encoding), !pair.isEmpty {
+               let pair = TextEncoding.decode(bytes[idx...(idx + 1)], encoding: encoding), !pair.isEmpty {
                 result += pair
                 idx += 2
-            } else if let single = String(bytes: bytes[idx...idx], encoding: encoding), !single.isEmpty {
+            } else if let single = TextEncoding.decode(bytes[idx...idx], encoding: encoding), !single.isEmpty {
                 result += single
                 idx += 1
             } else {
@@ -541,22 +541,14 @@ public struct RTFConverter: DocumentConverter {
     /// A document that switches code page per font via `\fcharsN` alone (without
     /// `\ansicpg`) is still a deferred niche — the font table isn't tracked.
     private static func decodeByte(_ byte: UInt8, encoding: String.Encoding) -> String {
-        if let decoded = String(bytes: [byte], encoding: encoding), !decoded.isEmpty {
+        if let decoded = TextEncoding.decode([byte], encoding: encoding), !decoded.isEmpty {
             return decoded
         }
         if encoding != .windowsCP1252,
-           let decoded = String(bytes: [byte], encoding: .windowsCP1252), !decoded.isEmpty {
+           let decoded = TextEncoding.decode([byte], encoding: .windowsCP1252), !decoded.isEmpty {
             return decoded
         }
         return Unicode.Scalar(UInt32(byte)).map { String(Character($0)) } ?? ""
-    }
-
-    /// Maps an RTF `\ansicpgN` Windows code page number to a `String.Encoding`.
-    private static func encoding(forCodepage codepage: Int) -> String.Encoding? {
-        guard codepage > 0 else { return nil }
-        let cfEncoding = CFStringConvertWindowsCodepageToEncoding(UInt32(codepage))
-        guard cfEncoding != kCFStringEncodingInvalidId else { return nil }
-        return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(cfEncoding))
     }
 
     /// Renders one formatting run, keeping emphasis markers hugging the text (so

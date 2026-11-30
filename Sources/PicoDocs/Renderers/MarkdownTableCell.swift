@@ -160,12 +160,15 @@ enum MarkdownTableCell {
     }
 
     static func mathSpanEnd(contentStart: String.Index, width: Int, in scalars: String.UnicodeScalarView) -> String.Index? {
-        guard contentStart < scalars.endIndex, !scalars[contentStart].properties.isWhitespace else { return nil }
+        guard contentStart < scalars.endIndex else { return nil }
+        let first = scalars[contentStart]
+        let display = width == 2
+        guard !first.properties.isWhitespace || (display && CharacterSet.newlines.contains(first)) else { return nil }
         var index = contentStart
         while index < scalars.endIndex {
             let scalar = scalars[index]
             let next = scalars.index(after: index)
-            if scalar == "`" || CharacterSet.newlines.contains(scalar) { return nil }
+            if scalar == "`" || (!display && CharacterSet.newlines.contains(scalar)) { return nil }
             if scalar == "]", next < scalars.endIndex, scalars[next] == "(" { return nil }
             if scalar == "\\", next < scalars.endIndex, "$\\\\`".unicodeScalars.contains(scalars[next]) {
                 index = scalars.index(after: next)
@@ -177,8 +180,17 @@ enum MarkdownTableCell {
             guard scalars.distance(from: close, to: index) == width else { continue }
             // Stop at the next matching run even when it opens another span.
             // This avoids searching through repeated malformed spans and prices.
-            guard !scalars[scalars.index(before: close)].properties.isWhitespace,
-                  index == scalars.endIndex || !CharacterSet.decimalDigits.contains(scalars[index]) else { return nil }
+            let beforeClose = scalars[scalars.index(before: close)]
+            if display, CharacterSet.newlines.contains(beforeClose) {
+                // A delimiter on its own line must not be the next block's opener.
+                var tail = index
+                while tail < scalars.endIndex, scalars[tail] == " " || scalars[tail] == "\t" { tail = scalars.index(after: tail) }
+                guard tail == scalars.endIndex || CharacterSet.newlines.contains(scalars[tail]),
+                      scalars[contentStart..<close].contains(where: { !$0.properties.isWhitespace }) else { return nil }
+            } else if beforeClose.properties.isWhitespace {
+                return nil
+            }
+            guard index == scalars.endIndex || !CharacterSet.decimalDigits.contains(scalars[index]) else { return nil }
             return index
         }
         return nil

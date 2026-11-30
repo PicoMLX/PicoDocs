@@ -43,7 +43,7 @@ public struct XLSXCellEditor: Sendable {
     }
 
     private typealias StringTable = (strings: [String], plain: [Bool])
-    private typealias Splice = XLSXSourceXML.Splice
+    private typealias Splice = OOXMLSourceXML.Splice
     private static let maximumPackageBytes = 256 * 1024 * 1024
 
     public init() {}
@@ -93,7 +93,7 @@ public struct XLSXCellEditor: Sendable {
                 splices += try Self.splices(replacing: old, with: edit.replacement, at: cell, in: sheet.bytes)
             }
             if !splices.isEmpty {
-                replacements[path] = try XLSXSourceXML.applying(splices, to: sheet.bytes,
+                replacements[path] = try OOXMLSourceXML.applying(splices, to: sheet.bytes,
                                                                maximumBytes: SpreadsheetWorksheetReader.maximumPartBytes)
             }
         }
@@ -102,7 +102,9 @@ public struct XLSXCellEditor: Sendable {
         if let recalculated = try Self.requestRecalculation(in: workbook) {
             replacements[package.workbookPath] = recalculated
         }
-        return try Self.rebuild(archive, original: data, replacing: replacements)
+        return try OOXMLPackageEditor.replacing(replacements, in: archive, original: data,
+                                                maximumPackageBytes: Self.maximumPackageBytes,
+                                                unsupported: EditError.unsupportedWorkbook)
     }
 
     private static func open(_ data: Data) throws -> (Archive, SpreadsheetPackage) {
@@ -184,7 +186,7 @@ public struct XLSXCellEditor: Sendable {
                 if inline.attributes["xml:space"] == nil {
                     space = " xml:space=\"preserve\""
                 } else if inline.attributes["xml:space"] != "preserve" {
-                    guard let attribute = XLSXSourceXML.attribute("xml:space", on: inline, in: bytes) else {
+                    guard let attribute = OOXMLSourceXML.attribute("xml:space", on: inline, in: bytes) else {
                         throw PicoDocsError.fileCorrupted
                     }
                     edits.append(Splice(range: attribute, replacement: "preserve"))
@@ -198,7 +200,7 @@ public struct XLSXCellEditor: Sendable {
                 }
                 return edits
             }
-            guard let value = cell.value, let type = XLSXSourceXML.attribute("t", on: cell.element, in: bytes) else {
+            guard let value = cell.value, let type = OOXMLSourceXML.attribute("t", on: cell.element, in: bytes) else {
                 throw EditError.unsupportedCell
             }
             let inline = cell.element.qualified("is")
@@ -214,14 +216,14 @@ public struct XLSXCellEditor: Sendable {
 
     private static func requestRecalculation(in data: Data) throws -> Data? {
         let bytes = Array(data)
-        var root: XLSXSourceXML.Element?
-        var calculation: XLSXSourceXML.Element?
+        var root: OOXMLSourceXML.Element?
+        var calculation: OOXMLSourceXML.Element?
         var insertion: Int?
         let preceding: Set<String> = [
             "fileVersion", "fileSharing", "workbookPr", "workbookProtection", "bookViews", "sheets",
             "functionGroups", "externalReferences", "definedNames",
         ]
-        try XLSXSourceXML.scan(data) { element, ancestors, closing in
+        try OOXMLSourceXML.scan(data, unsupported: EditError.unsupportedWorkbook) { element, ancestors, closing in
             guard closing else { return }
             if ancestors.isEmpty, element.name == "workbook", XLSXWorksheetSource.namespaces.contains(element.namespace) {
                 root = element
@@ -241,7 +243,7 @@ public struct XLSXCellEditor: Sendable {
             // Preserve manual calculation. The next explicit recalculation
             // refreshes the existing formula values in those workbooks.
             if ["true", "1"].contains(calculation.attributes["fullCalcOnLoad"] ?? "") { return nil }
-            if let flag = XLSXSourceXML.attribute("fullCalcOnLoad", on: calculation, in: bytes) {
+            if let flag = OOXMLSourceXML.attribute("fullCalcOnLoad", on: calculation, in: bytes) {
                 splice = Splice(range: flag, replacement: "1")
             } else {
                 let point = calculation.opening.upperBound - (calculation.selfClosing ? 2 : 1)
@@ -251,58 +253,6 @@ public struct XLSXCellEditor: Sendable {
             guard let point = insertion else { throw EditError.unsupportedWorkbook }
             splice = Splice(range: point..<point, replacement: "<\(root.qualified("calcPr")) fullCalcOnLoad=\"1\"/>")
         }
-        return try XLSXSourceXML.applying([splice], to: bytes, maximumBytes: 8 * 1024 * 1024)
-    }
-
-    private static func rebuild(_ archive: Archive, original: Data, replacing replacements: [String: Data]) throws -> Data {
-        let expectedEntries = try entryCount(in: original)
-        var writer = try OOXMLPackageWriter()
-        var remaining = maximumPackageBytes
-        var names = Set<String>()
-        for entry in archive {
-            try Task.checkCancellation()
-            guard names.insert(PowerPointPackage.canonicalPartPath(entry.path).lowercased()).inserted,
-                  names.count <= expectedEntries else { throw PicoDocsError.fileCorrupted }
-            let bytes: Data
-            switch entry.type {
-            case .symlink:
-                throw PicoDocsError.fileCorrupted
-            case .directory:
-                guard entry.uncompressedSize == 0 else { throw PicoDocsError.fileCorrupted }
-                bytes = Data()
-            case .file:
-                if let replacement = replacements[entry.path] {
-                    bytes = replacement
-                } else {
-                    guard let original = try ZIPEntryReader.read(archive, entry: entry, maxBytes: remaining),
-                          UInt64(original.count) == entry.uncompressedSize,
-                          original.crc32(checksum: 0) == entry.checksum else {
-                        throw PicoDocsError.fileCorrupted
-                    }
-                    bytes = original
-                }
-            }
-            guard bytes.count <= remaining else { throw EditError.unsupportedWorkbook }
-            remaining -= bytes.count
-            try writer.addData(entry.path, bytes, copying: entry)
-        }
-        guard names.count == expectedEntries else { throw PicoDocsError.fileCorrupted }
-        return try writer.data()
-    }
-
-    /// Verify that the ZIP iterator saw every part before emitting a replacement.
-    private static func entryCount(in data: Data) throws -> Int {
-        let trailer = Array(data.suffix(22 + 65_535))
-        guard trailer.count >= 22 else { throw PicoDocsError.fileCorrupted }
-        func word(at index: Int) -> Int { Int(trailer[index]) | Int(trailer[index + 1]) << 8 }
-        for index in stride(from: trailer.count - 22, through: 0, by: -1) {
-            guard trailer[index..<index + 4].elementsEqual([0x50, 0x4B, 5, 6]),
-                  index + 22 + word(at: index + 20) == trailer.count else { continue }
-            let count = word(at: index + 10)
-            guard word(at: index + 4) == 0, word(at: index + 6) == 0,
-                  count != 65_535, count == word(at: index + 8) else { throw EditError.unsupportedWorkbook }
-            return count
-        }
-        throw PicoDocsError.fileCorrupted
+        return try OOXMLSourceXML.applying([splice], to: bytes, maximumBytes: 8 * 1024 * 1024)
     }
 }

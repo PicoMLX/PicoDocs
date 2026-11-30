@@ -3,6 +3,7 @@ import Testing
 @testable import PicoDocs
 
 struct OfficeSixteenthStackReviewTests {
+    #if canImport(AppKit)
     @Test func RTFTitleAndAuthorSurviveTwoCycles() async throws {
         let title = "Report {Title} 🧪", author = "A \\ B あ"
         var source = ConverterResult(title: title, author: author, sections: [.init(markdown: "Body")])
@@ -14,6 +15,7 @@ struct OfficeSixteenthStackReviewTests {
             #expect(source.markdown().contains("Body"))
         }
     }
+    #endif
 
     @Test(arguments: [ExportableFileType.docx, .xlsx, .pptx])
     func corePropertiesRetainCarriageReturns(_ format: ExportableFileType) async throws {
@@ -51,11 +53,13 @@ extension OfficeSixteenthStackReviewTests {
         #expect(throws: PicoDocsError.fileCorrupted) { try exact.check() }
     }
 
+    #if canImport(AppKit) || canImport(UIKit)
     @Test func RTFLiteralEscapingUsesOneAccumulator() throws {
         let text = String(repeating: "a", count: 9 * 1024 * 1024)
         #expect(try AttributedStringDocumentBuilder.escapedText(text, punctuation: #"\`*_{}[]<>()#+-.!|~"#) == text)
         #expect(try AttributedStringDocumentBuilder.escapedText("*x* é 🧪", punctuation: "*") == #"\*x\* é 🧪"#)
     }
+    #endif
 
     @Test(arguments: ["&<é>", "# Heading\n\n[link](https://example.test) [^f]\n\n[^f]: Footnote", "- item\n\n  continuation\n  - child", "| A | B |\n| --- | --- |\n| x | y |", "> Quote\n> next\n\n```\ncode\nnext\n```\n\n---"])
     func DOCXPartAdmissionIncludesEverySerializedWrapper(_ markdown: String) throws {

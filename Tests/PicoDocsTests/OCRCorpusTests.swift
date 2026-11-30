@@ -12,9 +12,7 @@ struct OCRCorpusTests {
         #expect(errorRate <= 0.05, "Character error rate: \(errorRate)")
     }
 
-    @Test("Rotated Tesseract images retain line order",
-          .disabled("Physical rotation changes Vision text order. PicoDocs #118."),
-          arguments: ["180", "L", "R"])
+    @Test("Rotated Tesseract images retain line order", arguments: ["180", "L", "R"])
     func rotated(_ direction: String) async throws {
         let errorRate = try await Self.errorRate(image: "phototest-rotated-\(direction).png", reference: "phototest.txt")
         #expect(errorRate <= 0.05, "Character error rate: \(errorRate)")

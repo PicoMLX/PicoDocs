@@ -137,6 +137,68 @@ struct HTMLConversionTests {
         }
     }
 
+    @Test("Multiline display TeX remains opaque in text, HTML, and native Office", arguments: [true, false])
+    func multilineDisplayTeXExports(_ enhanceReadability: Bool) async throws {
+        let display = #"""
+        $$\begin{aligned}
+          \{x\} &= 1 \\
+        |x| &= \{y\}
+        \end{aligned}$$
+        """#
+        let source = """
+        <article>
+        <p>A substantial lead paragraph identifies the article for Readability and keeps the multiline display equation
+        within the selected article, with enough surrounding prose to score as a genuine body of text.</p>
+        <math display="block"><semantics><mi>equation</mi><annotation encoding="application/x-tex">\(display.dropFirst(2).dropLast(2).replacingOccurrences(of: "&", with: "&amp;"))</annotation></semantics></math>
+        <p>Ordinary <strong>prose</strong> follows.</p>
+        </article>
+        """
+        let result = try await PicoDocsEngine.convert(
+            data: Data(source.utf8), filename: "equations.html", enhanceReadability: enhanceReadability
+        )
+        #expect(result.markdown().contains(display))
+        #expect(try DocumentRenderer.render(result, to: .plaintext).contains(display))
+        let html = try DocumentRenderer.render(result, to: .html)
+        let escapedDisplay = display.replacingOccurrences(of: "&", with: "&amp;")
+        #expect(html.contains(escapedDisplay))
+        #expect(html.contains("Ordinary <strong>prose</strong> follows."))
+
+        for (format, path, lineBreak) in [
+            (ExportableFileType.docx, "word/document.xml", "<w:br/>"),
+            (.pptx, "ppt/slides/slide1.xml", "<a:br/>"),
+            (.xlsx, "xl/worksheets/sheet1.xml", "</row>"),
+        ] {
+            let data = try PicoDocsEngine.write(result, to: format)
+            let archive = try Archive(data: data, accessMode: .read)
+            let extracted = try ZIPEntryReader.read(archive, path: path)
+            let bytes = try #require(extracted)
+            var xml = String(decoding: bytes, as: UTF8.self)[...]
+            for (index, line) in escapedDisplay.components(separatedBy: "\n").enumerated() {
+                if index > 0 {
+                    let separator = try #require(xml.range(of: lineBreak))
+                    xml = xml[separator.upperBound...]
+                }
+                let position = try #require(xml.range(of: line))
+                xml = xml[position.upperBound...]
+            }
+        }
+    }
+
+    @Test("Display math preserves line breaks alongside fenced code and ordinary Markdown")
+    func displayMathRespectsBlockBoundaries() throws {
+        let code = #"$$\{literal\}"# + "\n# code$$"
+        let formula = #"$$"# + "\n" + #"\{x\}"# + "\n$$"
+        let prose = "Ordinary line\nand **bold** text."
+        let markdown = "~~~\n" + code + "\n~~~\n\n" + formula + "\n\n" + prose
+        #expect(MarkdownBlockParser.parse(markdown) == [.code(code), .paragraph(formula), .paragraph(prose)])
+
+        let result = ConverterResult(sections: [.init(markdown: markdown)])
+        let html = try DocumentRenderer.render(result, to: .html)
+        #expect(html.contains("<pre><code>\(code)</code></pre>"))
+        #expect(html.contains("<p>\(formula)</p>"))
+        #expect(html.contains("<p>Ordinary line<br>\nand <strong>bold</strong> text.</p>"))
+    }
+
     @Test("Prices and escaped dollars stay distinct from math")
     func dollarsOutsideMath() async throws {
         let imported = try await fullBodyMarkdown("<p>The literal $rate$ is a placeholder.</p>")
@@ -164,6 +226,16 @@ struct HTMLConversionTests {
             #expect(inlines.contains(.link(label: [.text("Quotes")], destination: destination)))
             #expect(inlines.last == .code("$x$"))
         }
+    }
+
+    @Test("HTML and plain text retain adjacent equation and code content")
+    func importedMathBesideCode() async throws {
+        let html = #"<p><math alttext="x"><mi>x</mi></math><code>foo</code><math alttext="y"><mi>y</mi></math></p>"#
+        let result = try await PicoDocsEngine.convert(
+            data: Data(html.utf8), filename: "equations.html", enhanceReadability: false
+        )
+        #expect(try DocumentRenderer.render(result, to: .plaintext) == "$x$foo$y$")
+        #expect(try DocumentRenderer.render(result, to: .html).contains("$x$<code>foo</code>$y$"))
     }
 
     @Test("Table escapes protect pipe structure and round-trip literal TeX")

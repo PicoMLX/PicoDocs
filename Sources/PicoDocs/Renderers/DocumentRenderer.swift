@@ -93,6 +93,7 @@ public enum DocumentRenderer {
         var text = section.markdown.replacingOccurrences(of: "\u{E008}", with: "\u{E008}\u{E008}").replacingOccurrences(of: "\u{E009}", with: "\u{E009}\u{E009}")
         if section.metadata["preservedWhitespace"] == "1" {
             let source = text as NSString
+            let maximumBytes = remaining
             var offset = 0, output = "", exceeded = false
             whitespaceReference.enumerateMatches(in: text, range: NSRange(location: 0, length: source.length)) { match, _, stop in
                 guard let match, let value = UInt32(source.substring(with: match.range(at: 1))),
@@ -102,7 +103,7 @@ public enum DocumentRenderer {
                 guard slashes.isMultiple(of: 2) else { return }
                 let token = "\u{E008}\(value)\u{E009}"
                 let growth = token.utf8.count - source.substring(with: match.range).utf8.count
-                guard growth <= remaining - bytes else { exceeded = true; stop.pointee = true; return }
+                guard growth <= maximumBytes - bytes else { exceeded = true; stop.pointee = true; return }
                 bytes += growth
                 output += source.substring(with: NSRange(location: offset, length: match.range.location - offset)) + token
                 offset = NSMaxRange(match.range)
@@ -346,7 +347,7 @@ public enum DocumentRenderer {
             case .heading(let level, let text):
                 return "<h\(level)>\(try inlineHTML(text, footnoteNumbers: numbers, budget: budget))</h\(level)>"
             case .paragraph(let text):
-                let html = try inlineHTML(text, footnoteNumbers: numbers, budget: budget).replacingOccurrences(of: "\n", with: "<br>\n")
+                let html = try inlineHTML(text, footnoteNumbers: numbers, breakParagraphLines: true, budget: budget)
                 return "<p>\(html)</p>"
             case .code(let code):
                 let escaped = try boundedEscapeHTML(restoredCodeText(code), maximumBytes: budget.remaining)
@@ -403,7 +404,9 @@ public enum DocumentRenderer {
     /// in place) and the footnote definitions (`[^id]: text`, with indented
     /// continuation lines folded in), in definition order.
     private static func extractFootnotes(_ markdown: String) -> (body: String, notes: [(id: String, text: String)]) {
-        let lines = MarkdownBlockParser.normalizedLineEndings(markdown).components(separatedBy: "\n")
+        let normalized = MarkdownBlockParser.normalizedLineEndings(markdown)
+        let lines = normalized.components(separatedBy: "\n")
+        var displayMath = MarkdownBlockParser.DisplayMathBlocks(normalized)
         var bodyLines: [String] = []
         var notes: [(id: String, text: String)] = []
         var i = 0
@@ -432,6 +435,11 @@ public enum DocumentRenderer {
                 fenceList = inFence ? lists.last : nil
                 bodyLines.append(lines[i])
                 i += 1
+                continue
+            }
+            if !inFence, let end = displayMath.end(startingAt: i, lines: lines) {
+                bodyLines.append(contentsOf: lines[i..<end])
+                i = end
                 continue
             }
             // Allow up to 3 leading spaces before a definition (Markdown block
@@ -795,11 +803,16 @@ public enum DocumentRenderer {
 
     private struct InlineLink { let label: String; let url: String; let isImage: Bool; var imageSource: String? = nil }
 
+    private struct ProtectedSpan {
+        let text: String
+        let isCode: Bool
+    }
+
     /// Protects inline code and TeX from Markdown escape and emphasis passes.
-    private static func extractCodeSpans(_ text: String) -> (text: String, spans: [String]) {
-        var spans: [String] = []
-        func placeholder(for literal: String) -> String {
-            spans.append(literal)
+    private static func extractCodeSpans(_ text: String) -> (text: String, spans: [ProtectedSpan]) {
+        var spans: [ProtectedSpan] = []
+        func placeholder(for literal: String, isCode: Bool) -> String {
+            spans.append(ProtectedSpan(text: literal, isCode: isCode))
             return "\(codeOpen)\(spans.count - 1)\(codeClose)"
         }
         let result = MarkdownTableCell.mapCodeSpans(protectInlineSentinels(text), keepDelimiters: false, code: { raw in
@@ -807,8 +820,8 @@ public enum DocumentRenderer {
             if content.hasPrefix(" "), content.hasSuffix(" "), content.contains(where: { $0 != " " }) {
                 content = String(content.dropFirst().dropLast())
             }
-            return placeholder(for: content)
-        }, math: placeholder, plain: { $0 })
+            return placeholder(for: content, isCode: true)
+        }, math: { placeholder(for: $0, isCode: false) }, plain: { $0 })
         return (result, spans)
     }
 
@@ -860,7 +873,8 @@ public enum DocumentRenderer {
     /// the remaining text is HTML-escaped and emphasized, then they're restored.
     private final class HTMLBudget { var remaining = 64 * 1024 * 1024 }
 
-    private static func inlineHTML(_ text: String, footnoteNumbers: [String: Int] = [:], budget: HTMLBudget) throws -> String {
+    private static func inlineHTML(_ text: String, footnoteNumbers: [String: Int] = [:],
+                                   breakParagraphLines: Bool = false, budget: HTMLBudget) throws -> String {
         _ = try inlineSentinelByteCount(text, maximumBytes: budget.remaining)
         let (afterCode, spans) = extractCodeSpans(text)
         let protected = try boundedProtectEscapes(afterCode, maximumBytes: budget.remaining)
@@ -906,14 +920,18 @@ public enum DocumentRenderer {
         result = try boundedInlineTokenReplacements(result, open: linkOpen, close: linkClose, replacements: linkTags, maximumBytes: budget.remaining)
         result = try boundedHTMLWhitespaceReferences(result, maximumBytes: budget.remaining)
         result = restoreEscapes(result, html: true)
-        var codeTags: [String] = [], codeBytes = 0
+        if breakParagraphLines { result = result.replacingOccurrences(of: "\n", with: "<br>\n") }
+        var literalHTML: [String] = [], literalBytes = 0
         for span in spans {
-            guard budget.remaining - codeBytes >= 13 else { throw PicoDocsError.fileCorrupted }
-            let escaped = try boundedEscapeHTML(span, maximumBytes: budget.remaining - codeBytes - 13)
-            let tag = "<code>\(escaped)</code>"
-            codeBytes += tag.utf8.count; codeTags.append(tag)
+            let wrapperBytes = span.isCode ? 13 : 0
+            let remaining = budget.remaining - literalBytes - wrapperBytes
+            guard remaining >= 0 else { throw PicoDocsError.fileCorrupted }
+            let escaped = try boundedEscapeHTML(span.text, maximumBytes: remaining)
+            let fragment = span.isCode ? "<code>\(escaped)</code>" : escaped
+            literalBytes += fragment.utf8.count
+            literalHTML.append(fragment)
         }
-        result = try boundedInlineTokenReplacements(result, open: codeOpen, close: codeClose, replacements: codeTags, maximumBytes: budget.remaining)
+        result = try boundedInlineTokenReplacements(result, open: codeOpen, close: codeClose, replacements: literalHTML, maximumBytes: budget.remaining)
         guard result.utf8.count <= budget.remaining else { throw PicoDocsError.fileCorrupted }
         budget.remaining -= result.utf8.count
         return restoreInlineSentinels(result)
@@ -1031,7 +1049,7 @@ public enum DocumentRenderer {
         result = (try? boundedInlineTokenReplacements(result, open: linkOpen, close: linkClose, replacements: links.map { applyEmphasisStrip($0.label) }, maximumBytes: Int.max)) ?? result
         result = restoreWhitespaceReferences(result, html: false)
         result = restoreEscapes(result, html: false)
-        result = (try? boundedInlineTokenReplacements(result, open: codeOpen, close: codeClose, replacements: spans, maximumBytes: Int.max)) ?? result
+        result = (try? boundedInlineTokenReplacements(result, open: codeOpen, close: codeClose, replacements: spans.map(\.text), maximumBytes: Int.max)) ?? result
         return restoreInlineSentinels(result)
     }
 

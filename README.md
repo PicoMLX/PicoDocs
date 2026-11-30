@@ -11,9 +11,9 @@ Designed for chat clients and LLM server applications that utilize Retrieval-Aug
 PicoDocs supports and processes a variety of document formats:
 - **File Types**: PDF, ePub, DOCX, XLSX, PPTX, HTML, Markdown, Pages, Keynote, and more.
 - **Text Output**: Render Markdown, HTML, XML, CSV, or plain text. The structured `ConverterResult` is also `Codable`.
-- **In-place Editing**: Preserve formatting when changing supported DOCX text, Pages body text, and Keynote slide labels.
+- **In-place Editing**: Preserve formatting when changing supported DOCX text, Pages body text, Excel cells, PowerPoint text runs, and Keynote slide labels.
 - **Content Cleanup**: Utilizes Readability to clean HTML content, enhancing focus on the main content similar to Safari's Reader View.
-- **OCR**: On-device text recognition (Apple Vision) for standalone images and scanned / image-only PDF pages — no model bundle or cloud service. Enabled by default; toggle with `enableOCR`.
+- **OCR**: On-device text recognition (Apple Vision) for standalone images and scanned / image-only PDF pages — no model bundle or cloud service. Enabled by default; toggle with `enableOCR`. An [optional MLX package](Extras/PicoDocsMLXOCR/README.md) is available for Apple silicon Macs.
 - **Unicode Sanitization** *(opt-in)*: On request (`sanitizeUnicode: true`), cleans extracted text for LLM/RAG use — canonical (NFC) normalization, removal of invisible/control characters (zero-width, bidi, soft hyphen, BOM), and folding of Unicode whitespace/line separators to ASCII — while preserving visible typography (and ZWJ/ZWNJ joiners). Off by default while it post-processes generated Markdown; per-converter integration is planned.
 - **Multiple Sources**: Reads local files and iCloud files.
 
@@ -35,14 +35,15 @@ Imports produce ordered sections with source information, such as chapters for E
 | --- | --- | --- | --- |
 | DOCX | Yes | Yes | Exact text matches in the main document |
 | XLSX | One section per worksheet | Yes | Addressed text and numeric literals |
-| PPTX | Slides, tables, images, and speaker notes | Yes | — |
+| PPTX | Slides, tables, images, and speaker notes | Yes | Literal runs in slide titles and text shapes |
 | Pages (iWork ’13+) | Yes | — | Limited main-body text replacements |
 | Keynote (iWork ’13+) | Yes | — | Limited slide label replacements |
 | Numbers (iWork ’13+) | Sheets and tables | — | Read-only lookup of supported text cells |
 | RTF | Yes | With AppKit or UIKit | — |
 | PDF | With PDFKit. Scanned pages use Vision where available | — | — |
 | Images | Text recognition with Vision | — | — |
-| EPUB, HTML/XHTML, CSV, Markdown, plain text | Yes | — | — |
+| EPUB | Yes | Chapter text | — |
+| HTML/XHTML, CSV, Markdown, plain text | Yes | — | — |
 
 The package requires Swift 6.0 and declares macOS 14, iOS 17, tvOS 17, and visionOS 2 as its minimum deployment targets. Platform frameworks determine which converters and writers are available.
 
@@ -129,6 +130,22 @@ Notes:
   through byte for byte. Headers, footers, footnotes and text boxes aren't
   editable yet.
 
+### PowerPoint text runs
+
+`PowerPointTextEditor.textRuns(in:)` returns exact text snapshots with native slide and shape IDs and the paragraph and run positions. Keep the snapshot when applying an edit so the library can detect stale text.
+
+```swift
+let editor = PowerPointTextEditor()
+let runs = try editor.textRuns(in: presentation)
+if let title = runs.first(where: { $0.slideNumber == 2 && $0.text == "Forecast" }) {
+    let revised = try editor.applyEdits([
+        .init(run: title, replacement: "Revised forecast"),
+    ], to: presentation)
+}
+```
+
+Each replacement covers one complete literal run in a top-level title or text shape in a UTF-8 Transitional or Strict OOXML slide. Batches of up to 256 edits are atomic. Edits preserve the run's formatting and the content of unrelated package parts. Grouped or inherited shapes, fields, direct or inherited hyperlinks, locked shapes, and signed or edit-restricted decks require a separate editing workflow. Use single-line replacement text within a run.
+
 ### Keynote labels and Numbers lookup
 
 For eligible flat Keynote files with loose `Index/*.iwa` components, `KeynoteTextEditor.textObjects(in:)` lists supported labels with their slide and object IDs. Pass one of those objects and the original file bytes to `replacingText(in:with:in:)`. The editor checks the original label and accepts whole, single-run printable ASCII replacements of equal length. Existing previews are copied.
@@ -151,6 +168,28 @@ let revised = try editor.applyEdits([
 The editor supports finite numeric literals and plain inline or shared text in UTF-8 Transitional and Strict OOXML parts. A replacement uses the same value type. Edits preserve cell-level formatting and formula expressions. A shared-text edit changes the chosen cell alone, using inline text for the replacement.
 
 Formula cells, rich text, protected sheets, merged ranges, signed workbooks, and other specialized storage require a different editing workflow. Automatic calculation workbooks request recalculation on open. For manual calculation workbooks, use the spreadsheet application's calculation command. Data-only readers will see the previous cached formula results until the workbook recalculates.
+
+### EPUB chapter text
+
+Use `EPUBTextEditor` to read primary XHTML spine items and select a text span within one chapter. Chapter identity includes its one-based spine position, manifest ID, and path. The position can include front matter such as a title page. Keep the returned span as the expected snapshot and pass a literal `TextEdit` within that span.
+
+```swift
+let editor = EPUBTextEditor()
+let chapters = try editor.chapters(in: book)
+if let chapter = chapters.first(where: { $0.spineNumber == 2 }) {
+    let spans = try editor.textSpans(in: chapter, of: book)
+    if let span = spans.first(where: { $0.text == "Record the blue marker before dusk." }) {
+        let result = try editor.applyEdits([
+            .init(span: span, textEdit: .init(find: "blue marker", replace: "amber marker")),
+        ], to: book)
+        try result.data.write(to: outputURL, options: .atomic)
+    }
+}
+```
+
+The editor supports conforming single-rendition EPUB 3 ZIP packages with UTF-8 OPF and XHTML, including XHTML with the simple HTML doctype. It edits literal leaf text in supported elements such as paragraphs, headings, and inline emphasis. Links and their labels, navigation, hidden or noneditable elements, scripted chapters, and text across markup boundaries are outside this editing API. ZIP64, other document types or entity declarations, and encrypted, rights-managed, or signed publications require a different workflow.
+
+Each batch admits up to 256 edits with one edit per span. A span holds up to 64 KiB of UTF-8 text. The expected snapshot and passage must both match. Use `replaceAll: true` to edit every literal match within the selected span. The result includes the match count for each edit. Edits preserve surrounding XHTML and the contents and order of other package entries, including the spine, navigation, stylesheets, images, and the first stored `mimetype` entry.
 
 ## Migration from 0.1.2
 

@@ -12,7 +12,9 @@
 import Foundation
 import CoreGraphics
 import ImageIO
+#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
+#endif
 
 public struct ImageOCRConverter: DocumentConverter {
 

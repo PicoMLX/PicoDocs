@@ -114,12 +114,7 @@ public struct PowerPointConverter: DocumentConverter {
             context.shapeBudget = parts.shapeBudget
             context.styles = StyleChildCache(shared: parts.styles)
             // Layout and master supply inherited list formatting for placeholders.
-            let layoutPath = Self.relatedPart(of: slidePath, type: "/slideLayout", relationships: relationships, archive: archive)
-            context.layoutPath = layoutPath
-            context.layout = layoutPath.flatMap { parts.document($0, root: "p:sldlayout") }
-            context.masterPath = layoutPath
-                .flatMap { Self.relatedPart(of: $0, type: "/slideMaster", relationships: Self.relationships(archive, forPart: $0), archive: archive) }
-            context.master = context.masterPath.flatMap { parts.document($0, root: "p:sldmaster") }
+            Self.configureTextInheritance(context: &context, parts: &parts)
             Self.configureTheme(context: &context, parts: &parts)
             let rendered = Self.renderSlide(slide, context: &context)
             try archive.check()
@@ -449,6 +444,52 @@ public struct PowerPointConverter: DocumentConverter {
         guard let relation = matches.first else { return nil }
         guard !relation.external else { archive.fail(PicoDocsError.fileCorrupted); return nil }
         return Self.resolvePartPath(relation.target, relativeTo: directory(of: part))
+    }
+
+    /// Loads the parts that can supply a shape's effective text properties.
+    static func configureTextInheritance(context: inout SlideContext, parts: inout PartCache) {
+        let archive = context.archive
+        let layoutPath = relatedPart(of: context.partPath, type: "/slideLayout",
+                                     relationships: context.relationships, archive: archive)
+        context.layoutPath = layoutPath
+        context.layout = layoutPath.flatMap { parts.document($0, root: "p:sldlayout") }
+        context.masterPath = layoutPath.flatMap {
+            relatedPart(of: $0, type: "/slideMaster", relationships: relationships(archive, forPart: $0), archive: archive)
+        }
+        context.master = context.masterPath.flatMap { parts.document($0, root: "p:sldmaster") }
+    }
+
+    /// Paragraphs whose default character properties carry a hyperlink action.
+    static func paragraphsWithDefaultLinks(in slide: Document, context: SlideContext) throws -> [UInt32: Set<Int>] {
+        guard let root = slide.children().first(), root.tagName().lowercased() == "p:sld",
+              let common = selectedChild(of: root, named: "p:csld"),
+              let tree = selectedChild(of: common, named: "p:sptree") else { throw PicoDocsError.fileCorrupted }
+        var result: [UInt32: Set<Int>] = [:]
+        for shape in tree.children() where shape.tagName().lowercased() == "p:sp" {
+            try Task.checkCancellation()
+            guard let nonvisual = selectedChild(of: shape, named: "p:nvsppr"),
+                  let properties = selectedChild(of: nonvisual, named: "p:cnvpr"),
+                  let id = (try? properties.attr("id")).flatMap(UInt32.init),
+                  let body = selectedChild(of: shape, named: "p:txbody") else { continue }
+            let inherited = inheritedRunDefaults(for: shape, context: context).map { $0.contains(where: hasLink) }
+            var paragraphNumber = 0
+            for paragraph in body.children() where paragraph.tagName().lowercased() == "a:p" {
+                try Task.checkCancellation()
+                paragraphNumber += 1
+                let properties = selectedChild(of: paragraph, named: "a:ppr")
+                let level = min(max(integerValue(try? properties?.attr("lvl")) ?? 0, 0), 8)
+                let local = properties.flatMap { selectedChild(of: $0, named: "a:defrpr") }
+                if inherited[level] || local.map(hasLink) == true {
+                    result[id, default: []].insert(paragraphNumber)
+                }
+            }
+        }
+        return result
+    }
+
+    private static func hasLink(_ properties: Element) -> Bool {
+        selectedChild(of: properties, named: "a:hlinkclick") != nil
+            || selectedChild(of: properties, named: "a:hlinkmouseover") != nil
     }
 
     /// A slide's title (from its title placeholder) and its other content blocks.
@@ -967,7 +1008,7 @@ public struct PowerPointConverter: DocumentConverter {
 
     // MARK: - Paragraphs and lists
 
-    private static func selectedChildren(in container: Element, descendingInto groups: Set<String> = [], visibleOnly: Bool = false) -> [Element] {
+    static func selectedChildren(in container: Element, descendingInto groups: Set<String> = [], visibleOnly: Bool = false) -> [Element] {
         guard !Task.isCancelled else { return [] }
         var children: [Element] = []
         var pending = Array(container.children().array().reversed())
@@ -1877,8 +1918,12 @@ public struct PowerPointConverter: DocumentConverter {
 
     /// Reads and parses an XML part, or nil when missing/unreadable.
     static func xml(_ archive: PowerPointPackage, path: String, budget: PowerPointXML.Budget? = nil, maximumBytes: Int = Int.max) -> Document? {
-        guard let data = archive.read(path, maximumBytes: maximumBytes),
-              let text = PowerPointXML.normalize(data, budget: budget) else { return nil }
+        guard let data = archive.read(path, maximumBytes: maximumBytes) else { return nil }
+        return xml(data, archive: archive, budget: budget)
+    }
+
+    static func xml(_ data: Data, archive: PowerPointPackage, budget: PowerPointXML.Budget? = nil) -> Document? {
+        guard let text = PowerPointXML.normalize(data, budget: budget) else { return nil }
         guard !Task.isCancelled,
               let document = try? SwiftSoup.parse(text, "", SwiftSoup.Parser.xmlParser()),
               !Task.isCancelled else { return nil }

@@ -9,6 +9,9 @@
 //
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import SwiftSoup
 
 public struct ReadabilityOptions: Codable, Sendable {
@@ -99,24 +102,20 @@ public struct Readability: Sendable {
     }
 
     private static func decodeHTML(data: Data, response: URLResponse?) -> String {
-        if let encodingName = response?.textEncodingName {
-            let cfEncoding = CFStringConvertIANACharSetNameToEncoding(encodingName as CFString)
-            if cfEncoding != kCFStringEncodingInvalidId {
-                let nsEncoding = CFStringConvertEncodingToNSStringEncoding(cfEncoding)
-                if let decoded = String(data: data, encoding: String.Encoding(rawValue: nsEncoding)) {
-                    return decoded
-                }
-            }
+        if let name = response?.textEncodingName,
+           let encoding = TextEncoding.encoding(ianaName: name),
+           let decoded = TextEncoding.decode(data, encoding: encoding) {
+            return decoded
         }
 
         if let encoding = HTMLConverter.sniffHTMLCharset(data),
-           let decoded = String(data: data, encoding: encoding) {
+           let decoded = TextEncoding.decode(data, encoding: encoding) {
             return decoded
         }
         if let decoded = String(data: data, encoding: .utf8) {
             return decoded
         }
-        if let decoded = String(data: data, encoding: .isoLatin1) {
+        if let decoded = TextEncoding.decode(data, encoding: .isoLatin1) {
             return decoded
         }
         return String(decoding: data, as: UTF8.self)
