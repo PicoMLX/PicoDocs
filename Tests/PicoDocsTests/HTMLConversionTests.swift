@@ -704,6 +704,26 @@ struct ReadabilityExtractionTests {
         #expect(readable.textContent.contains("the workshop handbook"))
     }
 
+    @Test("Readability excludes an independent nested article during recovery", arguments: [
+        ("article", ""),
+        ("div", " role=\"article\""),
+    ])
+    func readabilityRecoveryExcludesIndependentArticle(_ tag: String, _ attributes: String) async throws {
+        let article = String(repeating: "The city catalog lists new public works, library hours, community programs, bus schedules, and dates for the summer workshops. ", count: 5)
+            .trimmingCharacters(in: .whitespaces)
+        let recommendation = String(repeating: "A reader wrote this independent contribution about restoring antique bicycles in a private workshop. ", count: 3)
+        let html = """
+        <\(tag)\(attributes)>
+          <div><div><p>\(article)</p></div></div>
+          <article><p>\(recommendation)</p></article>
+        </\(tag)>
+        """
+        #expect(try await readerMarkdown(html) == article)
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        #expect(readable.textContent == article)
+    }
+
     @Test("A longer comment thread cannot replace or extend a short article", arguments: [
         ("article", " class=\"article\"", false),
         ("article", " class=\"article\"", true),

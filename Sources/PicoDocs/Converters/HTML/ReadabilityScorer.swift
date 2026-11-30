@@ -580,7 +580,8 @@ enum ReadabilityScorer {
 
     private static func containsMultipleArticles(_ root: Element) -> Bool {
         let articles = (try? root.select("article, [role=article]"))?.array() ?? []
-        return articles.filter { $0 !== root }.count > 1
+        let enclosingCount = isSemanticArticle(root) ? 1 : 0
+        return enclosingCount + articles.lazy.filter { $0 !== root }.prefix(2).count > 1
     }
 
     private static func hasProse(in root: Element, excluding initial: Element? = nil, minimumLength: Int) -> Bool {
