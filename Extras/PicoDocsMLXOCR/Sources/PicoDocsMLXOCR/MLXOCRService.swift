@@ -77,6 +77,15 @@ public struct MLXOCRService: OCRService {
 
     /// LightOnOCR selects the language from the input image.
     public func recognizeText(in image: CGImage, languages: [String]?) async throws -> String {
+        try Self.plainText(await generate(in: image))
+    }
+
+    public func recognize(in image: CGImage, languages: [String]?) async throws -> OCRResult {
+        let output = try await generate(in: image)
+        return OCRResult(text: try Self.plainText(output), markdown: try await Self.structuredMarkdown(output))
+    }
+
+    private func generate(in image: CGImage) async throws -> String {
         try await withTaskExecutorPreference(Self.executor) {
             try Task.checkCancellation()
             let model = try await cache.model()
@@ -102,39 +111,75 @@ public struct MLXOCRService: OCRService {
                 output += chunk
             }
             try Task.checkCancellation()
-            return try Self.plainText(output)
+            return output
         }
     }
 
     static let prompt: [MLXLMCommon.Message] = [["role": "user", "content": [["type": "image"]]]]
 
     static func plainText(_ output: String) throws -> String {
-        let cleaned = try flattenModelHTML(output)
-        let section = ConverterResult(sections: [.init(markdown: cleaned)])
+        let text = try modelFragments(output).map { fragment in
+            switch fragment {
+            case .markdown(let text):
+                return text
+            case .table(let html):
+                return try sanitizedTable(html).text()
+            }
+        }.joined()
+        let section = ConverterResult(sections: [.init(markdown: text)])
         return try DocumentRenderer.render(section, to: .plaintext).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func structuredMarkdown(_ output: String) async throws -> String {
+        var markdown = ""
+        for fragment in try modelFragments(output) {
+            try Task.checkCancellation()
+            switch fragment {
+            case .markdown(let text):
+                markdown += text
+            case .table(let html):
+                let info = StreamInfo(filename: "ocr-table.html", detectedFormat: .html, enhanceReadability: false)
+                let table = try sanitizedTable(html)
+                _ = table.outputSettings().prettyPrint(pretty: false)
+                do {
+                    let converted = try await HTMLConverter().convert(Data(table.outerHtml().utf8), info: info)
+                    markdown += "\n\n" + converted.markdown() + "\n\n"
+                } catch PicoDocsError.emptyDocument {
+                    continue
+                }
+            }
+        }
+        return markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func sanitizedTable(_ html: String) throws -> SwiftSoup.Document {
+        let document = try SwiftSoup.parseBodyFragment(html)
+        try document.select("script,style,think").remove()
+        return document
+    }
+
+    private enum ModelFragment {
+        case markdown(String)
+        case table(String)
     }
 
     // Consume code spans and fences before identifying the model's actual HTML
     // fragments. Unrecognized angle-bracket text goes to the Markdown renderer.
-    private static func flattenModelHTML(_ output: String) throws -> String {
+    private static func modelFragments(_ output: String) throws -> [ModelFragment] {
+        guard output.contains("<") else { return [.markdown(output)] }
         let pattern = #"(?ims)^ {0,3}(?<fence>`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\k<fence>[`~]*[ \t]*$|\z)|(?<!`)(?<ticks>`+)(?!`).*?(?<!`)\k<ticks>(?!`)|<(?<tag>table|script|style|think)\b[^>]*>.*?</\k<tag>\s*>"#
         let regex = try NSRegularExpression(pattern: pattern)
         var cursor = output.startIndex
-        var cleaned = ""
+        var fragments: [ModelFragment] = []
         for match in regex.matches(in: output, range: NSRange(output.startIndex..., in: output)) {
             guard let tag = Range(match.range(withName: "tag"), in: output),
                   let span = Range(match.range, in: output) else { continue }
-            cleaned += output[cursor..<span.lowerBound]
-            if output[tag].lowercased() == "table" {
-                let document = try SwiftSoup.parseBodyFragment(String(output[span]))
-                try document.select("script,style,think").remove()
-                cleaned += try document.text()
-            } else {
-                cleaned += " "
-            }
+            fragments.append(.markdown(String(output[cursor..<span.lowerBound])))
+            fragments.append(output[tag].lowercased() == "table" ? .table(String(output[span])) : .markdown(" "))
             cursor = span.upperBound
         }
-        return cleaned + output[cursor...]
+        fragments.append(.markdown(String(output[cursor...])))
+        return fragments
     }
 
     actor ModelCache<Model: Sendable> {

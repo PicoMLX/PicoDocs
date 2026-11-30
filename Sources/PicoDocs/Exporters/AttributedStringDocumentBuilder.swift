@@ -85,7 +85,7 @@ enum AttributedStringDocumentBuilder {
         case .code(let code):
             let attrs: [NSAttributedString.Key: Any] = [.font: monospacedFont(size: baseSize)]
             if preserveBlockMarkers {
-                let fence = try codeFence(code, minimum: 3)
+                let fence = try MarkdownLiteral.codeFence(code, minimum: 3, checkCancellation: { try Task.checkCancellation() })
                 output.append(NSAttributedString(string: fence + "\n" + code + "\n" + fence + "\n", attributes: attrs))
             } else { output.append(NSAttributedString(string: code + "\n", attributes: attrs)) }
 
@@ -157,7 +157,7 @@ enum AttributedStringDocumentBuilder {
             case .text(let text): return try escaped(text)
             case .lineBreak(let hard): return hard ? "\u{2028}" : " "
             case .code(let text):
-                let fence = try codeFence(text, minimum: 1)
+                let fence = try MarkdownLiteral.codeFence(text, minimum: 1, checkCancellation: { try Task.checkCancellation() })
                 let padding = text.contains(where: { $0 != " " }) ? " " : ""
                 return fence + padding + text + padding + fence
             case .strong(let children): return try "**" + tableMarkup(children) + "**"
@@ -222,16 +222,6 @@ enum AttributedStringDocumentBuilder {
         }
         try Task.checkCancellation()
         return output
-    }
-
-    private static func codeFence(_ text: String, minimum: Int) throws -> String {
-        var longest = 0, run = 0
-        for (index, character) in text.enumerated() {
-            if index.isMultiple(of: 4096) { try Task.checkCancellation() }
-            run = character == "`" ? run + 1 : 0
-            longest = max(longest, run)
-        }
-        return String(repeating: "`", count: max(minimum, longest + 1))
     }
 
     private static func attributes(size: CGFloat, bold: Bool, italic: Bool, monospace: Bool, link: String?) -> [NSAttributedString.Key: Any] {
