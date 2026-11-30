@@ -20,6 +20,20 @@ struct MLXOCRServiceTests {
         #expect(try MLXOCRService.plainText(table) == "Quantity 2")
     }
 
+    @Test func recognizedHTMLTableBecomesMarkdown() async throws {
+        let source = """
+            # Statement
+
+            <table><tr><th>Item</th><th>Count</th></tr><tr><td>Spoons</td><td>2</td></tr></table>
+            <script>hidden text</script>
+            """
+        let result = try await MLXOCRService.structuredMarkdown(source)
+        #expect(result.contains("# Statement"))
+        #expect(result.contains("| Item | Count |"))
+        #expect(result.contains("| Spoons | 2 |"))
+        #expect(!result.contains("hidden text"))
+    }
+
     @Test func literalMarkupSurvivesInlineAndFencedCode() throws {
         #expect(try MLXOCRService.plainText("ID `<account>` and <limit>") == "ID <account> and <limit>")
         for fence in ["```html", "~~~html"] {
