@@ -270,6 +270,33 @@ struct HTMLConversionTests {
         #expect(try DocumentRenderer.render(result, to: .html).contains("$x$<code>foo</code>$y$"))
     }
 
+    @Test("Link title searches inspect a bounded number of scalars")
+    func mathLinkTitleSearchesStayBounded() {
+        let unfinished = String(repeating: "[label](target (title ", count: 2_048)
+        let whitespace = String(repeating: " ", count: 8_192)
+        let link = #"[Later](<https://docs.example/$price$> (details \) kept))"#
+        let source = "\(unfinished)\n\(unfinished))\(whitespace)invalid\n\(link) and $x$"
+        let metrics = MarkdownTableCell.TitleScanMetrics()
+        let output = MarkdownTableCell.mapCodeSpans(
+            source, code: { $0 }, math: { "<math>\($0)</math>" }, titleMetrics: metrics, plain: { $0 }
+        )
+        #expect(output == source.replacingOccurrences(of: "$x$", with: "<math>$x$</math>"))
+        #expect(metrics.inspectedScalars > 0)
+        #expect(metrics.inspectedScalars < source.unicodeScalars.count * 20)
+    }
+
+    @Test("Title checkpoints retain escaped quotes and parentheses")
+    func mathLinkTitleCheckpointsPreserveEscapes() {
+        let padding = String(repeating: "a", count: 600)
+        for (open, close) in [("\"", "\""), ("'", "'"), ("(", ")")] {
+            let escaped = "\\" + close
+            let link = "[Read](<https://docs.example/$price$> \(open)\(padding)\(escaped) detail\(close))"
+            let source = "\(link) and $x$"
+            let output = MarkdownTableCell.mapCodeSpans(source, code: { $0 }, math: { "<math>\($0)</math>" }, plain: { $0 })
+            #expect(output == "\(link) and <math>$x$</math>")
+        }
+    }
+
     @Test("Table escapes protect pipe structure and round-trip literal TeX")
     func mathInTableCells() async throws {
         let html = #"<table><tr><th>Pipe</th><th>TeX command</th></tr><tr><td><math alttext="a|b"><mi>a</mi></math></td><td><math alttext="a\|b"><mi>a</mi></math></td></tr></table>"#

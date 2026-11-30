@@ -97,12 +97,13 @@ enum MarkdownTableCell {
 
     /// Transform literal inline spans separately from ordinary Markdown. A math
     /// transform receives the complete expression, including its delimiters.
-    static func mapCodeSpans(_ text: String, keepDelimiters: Bool = true, code: (String) -> String, math: ((String) -> String)? = nil, plain: (String) -> String) -> String {
+    static func mapCodeSpans(_ text: String, keepDelimiters: Bool = true, code: (String) -> String, math: ((String) -> String)? = nil, titleMetrics: TitleScanMetrics? = nil, plain: (String) -> String) -> String {
         let scalars = text.unicodeScalars
         let canContainMath = math != nil && scalars.contains("$")
         guard canContainMath || scalars.contains("`") else { return plain(text) }
         var index = scalars.startIndex, plainStart = index
         var destinationEnd = index
+        var titles = TitleIndex(scalars: scalars, metrics: titleMetrics)
         var output = ""
         // Only the last run of each distinct length is needed to rule out
         // unmatched openers. Successful searches then consume disjoint spans,
@@ -118,7 +119,7 @@ enum MarkdownTableCell {
         }
         while index < scalars.endIndex {
             if canContainMath, scalars[index] == "]", index >= destinationEnd {
-                destinationEnd = inlineDestinationEnd(after: index, in: scalars) ?? index
+                destinationEnd = inlineDestinationEnd(after: index, in: scalars, titles: &titles) ?? index
             }
             if scalars[index] == "\\" {
                 index = scalars.index(after: index)
@@ -196,7 +197,7 @@ enum MarkdownTableCell {
         return nil
     }
 
-    private static func inlineDestinationEnd(after label: String.Index, in scalars: String.UnicodeScalarView) -> String.Index? {
+    private static func inlineDestinationEnd(after label: String.Index, in scalars: String.UnicodeScalarView, titles: inout TitleIndex) -> String.Index? {
         var index = scalars.index(after: label)
         guard index < scalars.endIndex, scalars[index] == "(" else { return nil }
         index = scalars.index(after: index)
@@ -214,13 +215,13 @@ enum MarkdownTableCell {
                 continue
             }
             if angle {
-                if scalar == ">" { return inlineDestinationTail(from: index, in: scalars) }
+                if scalar == ">" { return inlineDestinationTail(from: index, in: scalars, titles: &titles) }
                 if scalar == "<" { return nil }
                 continue
             }
             if scalar.properties.isWhitespace {
                 guard depth == 1 else { return nil }
-                return inlineDestinationTail(from: index, in: scalars)
+                return inlineDestinationTail(from: index, in: scalars, titles: &titles)
             }
             switch scalar {
             case "(": depth += 1
@@ -235,7 +236,7 @@ enum MarkdownTableCell {
         return nil
     }
 
-    private static func inlineDestinationTail(from start: String.Index, in scalars: String.UnicodeScalarView) -> String.Index? {
+    private static func inlineDestinationTail(from start: String.Index, in scalars: String.UnicodeScalarView, titles: inout TitleIndex) -> String.Index? {
         var index = start
         while index < scalars.endIndex, scalars[index].properties.isWhitespace { index = scalars.index(after: index) }
         guard index < scalars.endIndex else { return nil }
@@ -243,18 +244,108 @@ enum MarkdownTableCell {
         let title = scalars[index]
         guard "\"'(".unicodeScalars.contains(title) else { return nil }
         let closing: Unicode.Scalar = title == "(" ? ")" : title
-        index = scalars.index(after: index)
-        while index < scalars.endIndex {
-            let scalar = scalars[index]
-            index = scalars.index(after: index)
-            if CharacterSet.newlines.contains(scalar) { return nil }
-            if scalar == closing {
-                while index < scalars.endIndex, scalars[index].properties.isWhitespace { index = scalars.index(after: index) }
-                return index < scalars.endIndex && scalars[index] == ")" ? index : nil
+        guard let close = titles.close(from: scalars.index(after: index), delimiter: closing) else { return nil }
+        let tail = titles.afterWhitespace(from: scalars.index(after: close))
+        return tail < scalars.endIndex && scalars[tail] == ")" ? tail : nil
+    }
+
+    final class TitleScanMetrics {
+        fileprivate(set) var inspectedScalars = 0
+    }
+
+    /// On the first title, index the nearest unescaped closers on each line
+    /// at sparse checkpoints. Every lookup crosses at most one checkpoint
+    /// interval, even if failed links share a closer or the same whitespace.
+    private struct TitleIndex {
+        struct Checkpoint {
+            var doubleQuote: String.Index?
+            var singleQuote: String.Index?
+            var parenthesis: String.Index?
+            var nextNonWhitespace: String.Index?
+
+            func close(_ delimiter: Unicode.Scalar) -> String.Index? {
+                switch delimiter {
+                case "\"": return doubleQuote
+                case "'": return singleQuote
+                default: return parenthesis
+                }
             }
-            if scalar == "\\", index < scalars.endIndex { index = scalars.index(after: index) }
         }
-        return nil
+
+        let scalars: String.UnicodeScalarView
+        let metrics: TitleScanMetrics?
+        private var checkpoints: [String.Index: Checkpoint]?
+
+        init(scalars: String.UnicodeScalarView, metrics: TitleScanMetrics?) {
+            self.scalars = scalars
+            self.metrics = metrics
+        }
+
+        mutating func close(from start: String.Index, delimiter: Unicode.Scalar) -> String.Index? {
+            if checkpoints == nil { checkpoints = makeCheckpoints() }
+            let newlines = CharacterSet.newlines
+            var escaped = false
+            var index = start
+            while index < scalars.endIndex {
+                // The title starts after its opening delimiter, so global
+                // backslash parity agrees with this local scan.
+                if let checkpoint = checkpoints?[index] { return checkpoint.close(delimiter) }
+                metrics?.inspectedScalars += 1
+                let scalar = scalars[index]
+                if !escaped {
+                    if newlines.contains(scalar) { return nil }
+                    if scalar == delimiter { return index }
+                }
+                escaped = !escaped && scalar == "\\"
+                index = scalars.index(after: index)
+            }
+            return nil
+        }
+
+        func afterWhitespace(from start: String.Index) -> String.Index {
+            var index = start
+            while index < scalars.endIndex {
+                if let checkpoint = checkpoints?[index] { return checkpoint.nextNonWhitespace ?? scalars.endIndex }
+                metrics?.inspectedScalars += 1
+                if !scalars[index].properties.isWhitespace { return index }
+                index = scalars.index(after: index)
+            }
+            return index
+        }
+
+        private func makeCheckpoints() -> [String.Index: Checkpoint] {
+            let newlines = CharacterSet.newlines
+            let delimiters = "\"')".unicodeScalars
+            var result: [String.Index: Checkpoint] = [:]
+            var next = Checkpoint()
+            for (offset, index) in scalars.indices.reversed().enumerated() {
+                metrics?.inspectedScalars += 1
+                let scalar = scalars[index]
+                if !scalar.properties.isWhitespace { next.nextNonWhitespace = index }
+                let newline = newlines.contains(scalar)
+                if newline || delimiters.contains(scalar) {
+                    var escaped = false
+                    var prior = index
+                    while prior > scalars.startIndex {
+                        prior = scalars.index(before: prior)
+                        metrics?.inspectedScalars += 1
+                        guard scalars[prior] == "\\" else { break }
+                        escaped.toggle()
+                    }
+                    if !escaped {
+                        switch scalar {
+                        case "\"": next.doubleQuote = index
+                        case "'": next.singleQuote = index
+                        case ")": next.parenthesis = index
+                        default:
+                            next = Checkpoint(nextNonWhitespace: next.nextNonWhitespace)
+                        }
+                    }
+                }
+                if offset.isMultiple(of: 256) { result[index] = next }
+            }
+            return result
+        }
     }
 
     /// Add table structure to already canonical inline Markdown without doubling
