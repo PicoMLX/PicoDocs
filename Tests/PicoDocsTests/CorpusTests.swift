@@ -93,6 +93,22 @@ struct CorpusTests {
         }
     }
 
+    @Test("Readability recovers articles inside unlikely wrappers", arguments: [
+        ("aclu.html", "I don't use Facebook. I'm not technophobic", "This is the website of the American Civil Liberties Union"),
+        ("medicalnewstoday.html", "Many of us have noticed that we seem to get our best ideas", "This page was printed from"),
+    ])
+    func readabilityRetries(_ fixture: String, articleText: String, boilerplate: String) async throws {
+        let data = try Fixture.corpusData("readability/\(fixture)")
+        let markdown = try await PicoDocsEngine.export(data: data, filename: fixture, to: .markdown)
+        #expect(markdown.contains(articleText))
+        #expect(!markdown.contains(boilerplate))
+
+        let readability = await Readability(htmlString: String(decoding: data, as: UTF8.self))
+        let result = try await readability.parse()
+        #expect(result.textContent.contains(articleText))
+        #expect(!result.textContent.contains(boilerplate))
+    }
+
     private static func markdown(_ path: String) async throws -> String {
         let data = try Fixture.corpusData(path)
         let result = try await PicoDocsEngine.convert(data: data, filename: (path as NSString).lastPathComponent)
