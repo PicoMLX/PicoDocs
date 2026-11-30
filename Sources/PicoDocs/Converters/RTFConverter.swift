@@ -289,7 +289,7 @@ public struct RTFConverter: DocumentConverter {
                     case "rdblquote": appendText("\u{201D}")
                     case "emspace", "enspace", "qmspace": appendText(" ")
                     case "ansicpg":
-                        if let param, let encoding = Self.encoding(forCodepage: param) {
+                        if let param, let encoding = TextEncoding.encoding(windowsCodepage: param) {
                             ansiEncoding = encoding
                             isDBCS = Self.dbcsCodepages.contains(param)
                         }
@@ -549,14 +549,6 @@ public struct RTFConverter: DocumentConverter {
             return decoded
         }
         return Unicode.Scalar(UInt32(byte)).map { String(Character($0)) } ?? ""
-    }
-
-    /// Maps an RTF `\ansicpgN` Windows code page number to a `String.Encoding`.
-    private static func encoding(forCodepage codepage: Int) -> String.Encoding? {
-        guard codepage > 0 else { return nil }
-        let cfEncoding = CFStringConvertWindowsCodepageToEncoding(UInt32(codepage))
-        guard cfEncoding != kCFStringEncodingInvalidId else { return nil }
-        return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(cfEncoding))
     }
 
     /// Renders one formatting run, keeping emphasis markers hugging the text (so

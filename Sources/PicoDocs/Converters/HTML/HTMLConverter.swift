@@ -74,8 +74,6 @@ public struct HTMLConverter: DocumentConverter {
             .drop { $0 == "\"" || $0 == "'" || $0 == " " }
             .prefix { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "." }
         guard !name.isEmpty else { return nil }
-        let cfEncoding = CFStringConvertIANACharSetNameToEncoding(String(name) as CFString)
-        guard cfEncoding != kCFStringEncodingInvalidId else { return nil }
-        return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(cfEncoding))
+        return TextEncoding.encoding(ianaName: String(name))
     }
 }
