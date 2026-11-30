@@ -5,6 +5,10 @@ These fixtures and reference outputs come from the upstream commits below. `Corp
 | Fixture | Upstream path | Coverage |
 | --- | --- | --- |
 | `csv-spectrum/*.csv` and `*.json` | `csvs/` and `json/` | Quoting, empty fields, CRLF, embedded newlines, and UTF-8 |
+| `tesseract/phototest.tif` and `phototest.txt` | `testing/phototest.*` | English OCR and reference text |
+| `tesseract/eurotext.tif` and `eurotext.txt` | `testing/eurotext.*` | European languages and diacritics |
+| `tesseract/phototest-rotated-*.png` | `testing/phototest-rotated-*.png` | Rotation and text order, tracked in #118 |
+| `tesseract/arabic.tif` and `hebrew.png` | `testing/arabic.tif` and `testing/hebrew.png` | Arabic and Hebrew text recognition, tracked in #119 |
 | `python-pptx/tbl-cell.pptx` | `features/steps/test_files/tbl-cell.pptx` | Grid alignment across merged cells |
 | `poi/xlsx-jdbc.xlsx` | `test-data/spreadsheet/xlsx-jdbc.xlsx` | Absolute workbook target |
 | `poi/SimpleStrict.xlsx` | `test-data/spreadsheet/SimpleStrict.xlsx` | Strict OOXML namespaces |
@@ -16,8 +20,16 @@ These fixtures and reference outputs come from the upstream commits below. `Corp
 | `poi/sample-beta.xlsx` | `test-data/spreadsheet/sample-beta.xlsx` | Legacy Office 2007 beta shared-string items |
 | `poi/poc-shared-strings.xlsx` | `test-data/spreadsheet/poc-shared-strings.xlsx` | Rejects an oversized shared-string item |
 | `poi/60384.xlsx` | `test-data/spreadsheet/60384.xlsx` | Style-only terminal rows at Excel’s row limit |
+| `poi/FormulaEvalTestData_Copy.xlsx` | `test-data/spreadsheet/FormulaEvalTestData_Copy.xlsx` | Shared-string references, styled numbers, dependent formulas, and preserving unrelated worksheets during editing |
+| `pdfjs/copy_paste_ligatures.pdf` | `test/pdfs/copy_paste_ligatures.pdf` | Ligature text and its equivalent letters |
+| `pdfjs/IdentityToUnicodeMap_charCodeOf.pdf` | `test/pdfs/IdentityToUnicodeMap_charCodeOf.pdf` | Identity Unicode mapping |
+| `pdfjs/vertical.pdf` | `test/pdfs/vertical.pdf` | Vertical Japanese text |
+| `pdfjs/hello_world_rotated.pdf` | `test/pdfs/hello_world_rotated.pdf` | Text across five rotated pages |
+| `pdfjs/Type3WordSpacing.pdf` | `test/pdfs/Type3WordSpacing.pdf` | Type 3 word extraction and spacing, tracked in #110 |
 | `tika/testEPUB.epub` | `tika-parser-miscoffice-module` test documents | Chapter spine order, headings, and lists |
 | `tika/testEXCEL_signed.xlsx` | `tika-parser-microsoft-module` test documents | Workbook with a digital-signature relationship |
+| `tika/testKeynote2018.key` | `tika-parser-apple-module` test documents | Nested index in a zipped Keynote package directory |
+| `numbers-parser/issue-32.numbers` | `tests/data/issue-32.numbers` | Nested index and table data in a zipped Numbers package directory |
 | `readability/dev418.html` | `test/test-pages/dev418/source.html` | Article and section headings |
 | `readability/lazy-image-3.html` | `test/test-pages/lazy-image-3/source.html` | Lazy images with `data-src` and no `src` |
 
@@ -31,9 +43,13 @@ The three csv-spectrum `*_crlf.csv` fixtures have CRLF line endings, including i
   NOTICE: Apache POI, Copyright 2003–2026 The Apache Software Foundation. This product includes software developed at [The Apache Software Foundation](https://www.apache.org/).
 - [Apache Tika](https://github.com/apache/tika/tree/867344ffd1309b7e751e197b907fb0dcda19c79e), [Apache License 2.0](LICENSE-Apache-2.0.txt).
   NOTICE: Apache Tika, Copyright 2007–2026 The Apache Software Foundation. This product includes software developed at [The Apache Software Foundation](https://www.apache.org/).
+- [numbers-parser](https://github.com/masaccio/numbers-parser/tree/5ec3694082e7003c824bb400eed97bd7e2eb9cd6), MIT, Copyright 2021 Jon Connell. The license terms appear below.
+- [Mozilla pdf.js](https://github.com/mozilla/pdf.js/tree/4c9980324e36fe01d793facd690e014e96911cef), [Apache License 2.0](LICENSE-Apache-2.0.txt).
+- The `Type3WordSpacing.pdf` blob matches [PDF Association’s original Type3Test.pdf](https://github.com/pdf-association/pdf-differences/blob/c69c58e13e4c504df1bcd9683dee26ab698d03c7/Type3WordSpacing/Type3Test.pdf), [Apache License 2.0](LICENSE-Apache-2.0.txt).
 - [Mozilla Readability](https://github.com/mozilla/readability/tree/ab4027a8b37669745016869a37a504727992b2ba), [Apache License 2.0](LICENSE-Apache-2.0.txt).
+- [Tesseract OCR test data](https://github.com/tesseract-ocr/test/tree/232ff181c66516116ec0e84c4963f70de15050fd/testing), [Apache License 2.0](LICENSE-Apache-2.0.txt).
 
-### MIT License (python-pptx)
+### MIT License (python-pptx and numbers-parser)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in
