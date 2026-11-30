@@ -30,17 +30,59 @@ struct TextEncodingTests {
         #expect(TextEncoding.encoding(windowsCodepage: codepage) == expected)
     }
 
-    @Test(arguments: [
+    private static let legacySamples = [
         ("windows-1251", 1251, "Привет", Data([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2])),
         ("shift_jis", 932, "日本", Data([0x93, 0xfa, 0x96, 0x7b])),
-    ])
-    func roundTripsNonASCIIText(_ name: String, codepage: Int, text: String, bytes: Data) throws {
+    ]
+
+    @Test(arguments: legacySamples)
+    func decodesNonASCIIText(_ name: String, codepage: Int, text: String, bytes: Data) throws {
         let fromName = try #require(TextEncoding.encoding(ianaName: name))
         let fromPage = try #require(TextEncoding.encoding(windowsCodepage: codepage))
         for encoding in [fromName, fromPage] {
-            #expect(String(data: bytes, encoding: encoding) == text)
-            #expect(text.data(using: encoding) == bytes)
+            #expect(TextEncoding.decode(bytes, encoding: encoding) == text)
         }
+    }
+
+    @Test(arguments: legacySamples)
+    func declaredLegacyCharsetsReachDocumentConverters(_ name: String, codepage: Int, text: String, bytes: Data) async throws {
+        let body = Data("<body><p>".utf8) + bytes + Data("</p></body></html>".utf8)
+        let declaredHTML = Data("<html><head><meta charset=\"\(name)\"></head>".utf8) + body
+        let sniffed = try await PicoDocsEngine.convert(data: declaredHTML, filename: "encoded.html")
+        #expect(sniffed.markdown() == text)
+
+        let mimeHTML = try await PicoDocsEngine.convert(
+            data: Data("<html>".utf8) + body,
+            mimeType: "text/html; charset=\(name)"
+        )
+        #expect(mimeHTML.markdown() == text)
+
+        let plainText = try await PicoDocsEngine.convert(data: bytes, mimeType: "text/plain; charset=\(name)")
+        #expect(plainText.markdown() == text)
+
+        let csv = try await PicoDocsEngine.convert(
+            data: Data("Name\n".utf8) + bytes,
+            filename: "encoded.csv",
+            mimeType: "text/csv; charset=\(name)"
+        )
+        #expect(try DocumentRenderer.render(csv, to: .csv) == "Name\n\(text)")
+
+        let escaped = bytes.map { String(format: "\\'%02x", Int($0)) }.joined()
+        let rtf = Data("{\\rtf1\\ansi\\ansicpg\(codepage) \(escaped)}".utf8)
+        let richText = try await PicoDocsEngine.convert(data: rtf, filename: "encoded.rtf")
+        #expect(richText.markdown() == text)
+
+        let localHTML = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".html")
+        try declaredHTML.write(to: localHTML)
+        defer { try? FileManager.default.removeItem(at: localHTML) }
+        let readability = await Readability(url: localHTML)
+        #expect(try await readability.parse().textContent == text)
+    }
+
+    @Test func decodesLargeLegacyInputAndRejectsPartialMultibyteCharacters() {
+        let input = Data(repeating: 0xe9, count: 20_000)
+        #expect(TextEncoding.decode(input, encoding: .isoLatin1) == String(repeating: "é", count: input.count))
+        #expect(TextEncoding.decode([0x82], encoding: .shiftJIS) == nil)
     }
 
     @Test func rejectsUnknownEncodings() {

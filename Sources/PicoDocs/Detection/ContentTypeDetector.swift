@@ -366,7 +366,7 @@ public enum ContentTypeDetector {
     static func looksLikeHTMLContent(_ data: Data, charset: String.Encoding?) -> Bool {
         let prefix = data.prefix(1024)
         let head: String
-        if let charset, let decoded = String(data: prefix, encoding: charset) {
+        if let charset, let decoded = TextEncoding.decode(prefix, encoding: charset) {
             head = decoded.lowercased()
         } else {
             head = String(decoding: prefix, as: UTF8.self).lowercased()

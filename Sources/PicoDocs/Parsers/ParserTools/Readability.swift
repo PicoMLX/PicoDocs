@@ -105,18 +105,18 @@ public struct Readability: Sendable {
     private static func decodeHTML(data: Data, response: URLResponse?) -> String {
         if let name = response?.textEncodingName,
            let encoding = TextEncoding.encoding(ianaName: name),
-           let decoded = String(data: data, encoding: encoding) {
+           let decoded = TextEncoding.decode(data, encoding: encoding) {
             return decoded
         }
 
         if let encoding = HTMLConverter.sniffHTMLCharset(data),
-           let decoded = String(data: data, encoding: encoding) {
+           let decoded = TextEncoding.decode(data, encoding: encoding) {
             return decoded
         }
         if let decoded = String(data: data, encoding: .utf8) {
             return decoded
         }
-        if let decoded = String(data: data, encoding: .isoLatin1) {
+        if let decoded = TextEncoding.decode(data, encoding: .isoLatin1) {
             return decoded
         }
         return String(decoding: data, as: UTF8.self)
