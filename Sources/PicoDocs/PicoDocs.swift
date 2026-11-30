@@ -344,9 +344,7 @@ public enum PicoDocsEngine {
             let name = String(trimmed.dropFirst("charset=".count))
                 .trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
             guard !name.isEmpty else { return nil }
-            let cfEncoding = CFStringConvertIANACharSetNameToEncoding(name as CFString)
-            guard cfEncoding != kCFStringEncodingInvalidId else { return nil }
-            return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(cfEncoding))
+            return TextEncoding.encoding(ianaName: name)
         }
         return nil
     }

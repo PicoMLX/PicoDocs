@@ -21,7 +21,7 @@ public struct CSVConverter: DocumentConverter {
 
     public func convert(_ data: Data, info: StreamInfo) async throws -> ConverterResult {
         let encoding = info.charset ?? .utf8
-        let decoded = String(data: data, encoding: encoding)
+        let decoded = TextEncoding.decode(data, encoding: encoding)
             ?? (encoding != .utf8 ? String(data: data, encoding: .utf8) : nil)
         guard let text = decoded else {
             throw ConverterError.decodingFailed
