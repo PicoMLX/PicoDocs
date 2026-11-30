@@ -33,8 +33,6 @@ enum SpreadsheetWorksheetReader {
             case worksheet, sheetData, row, cell, value, inlineString, run, text, ignored
         }
 
-        private static let maximumRow: UInt = 1_048_576
-        private static let maximumColumns = 16_384
         private static let worksheetNamespaces: Set<String> = [
             "",
             "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
@@ -119,7 +117,7 @@ enum SpreadsheetWorksheetReader {
             let index = reference.flatMap(UInt.init)
             guard reference == nil || index != nil else { throw PicoDocsError.fileCorrupted }
             let nextIndex = index ?? (rowIndex + 1)
-            guard nextIndex > 0, nextIndex <= Self.maximumRow, !rowIndices.contains(nextIndex) else {
+            guard nextIndex > 0, nextIndex <= SpreadsheetCellAddress.maximumRow, !rowIndices.contains(nextIndex) else {
                 throw PicoDocsError.fileCorrupted
             }
             // Include the retained model and the duplicate-detection indexes.
@@ -133,14 +131,14 @@ enum SpreadsheetWorksheetReader {
         private func beginCell(reference: String?, type: String?) throws {
             let nextColumn: Int
             if let reference {
-                guard let address = Self.cellAddress(reference), address.row == rowIndex else {
+                guard let address = SpreadsheetCellAddress(reference: reference), address.row == rowIndex else {
                     throw PicoDocsError.fileCorrupted
                 }
                 nextColumn = address.column
             } else {
                 nextColumn = column + 1
             }
-            guard nextColumn < Self.maximumColumns, !columns.contains(nextColumn) else {
+            guard nextColumn < SpreadsheetCellAddress.maximumColumns, !columns.contains(nextColumn) else {
                 throw PicoDocsError.fileCorrupted
             }
             try reserve(64)
@@ -149,29 +147,6 @@ enum SpreadsheetWorksheetReader {
             cellType = type
             rawValue = nil
             inlineValue = nil
-        }
-
-        private static func cellAddress(_ reference: String) -> (row: UInt, column: Int)? {
-            var row: UInt = 0
-            var column = 0
-            var hasRow = false
-            for byte in reference.utf8 {
-                switch byte {
-                case 65...90 where !hasRow:
-                    column = column * 26 + Int(byte - 64)
-                case 97...122 where !hasRow:
-                    column = column * 26 + Int(byte - 96)
-                case 48...57 where column > 0:
-                    hasRow = true
-                    row = row * 10 + UInt(byte - 48)
-                default:
-                    return nil
-                }
-                // The running values stay bounded before the next multiply.
-                guard row <= maximumRow, column <= maximumColumns else { return nil }
-            }
-            guard row > 0, column > 0 else { return nil }
-            return (row, column - 1)
         }
 
         func parser(_ parser: XMLParser, foundCharacters text: String) {

@@ -34,7 +34,7 @@ Imports produce ordered sections with source information, such as chapters for E
 | Format | Import | Generate a new file | Edit an existing file |
 | --- | --- | --- | --- |
 | DOCX | Yes | Yes | Exact text matches in the main document |
-| XLSX | One section per worksheet | Yes | — |
+| XLSX | One section per worksheet | Yes | Addressed text and numeric literals |
 | PPTX | Slides, tables, images, and speaker notes | Yes | — |
 | Pages (iWork ’13+) | Yes | — | Limited main-body text replacements |
 | Keynote (iWork ’13+) | Yes | — | Limited slide label replacements |
@@ -134,6 +134,23 @@ Notes:
 For eligible flat Keynote files with loose `Index/*.iwa` components, `KeynoteTextEditor.textObjects(in:)` lists supported labels with their slide and object IDs. Pass one of those objects and the original file bytes to `replacingText(in:with:in:)`. The editor checks the original label and accepts whole, single-run printable ASCII replacements of equal length. Existing previews are copied.
 
 `NumbersCellReader(data:)` lists tables with their sheet and table IDs. Its `text(sheetID:modelID:row:column:)` method looks up supported inline text using one-based coordinates.
+
+### Excel cells
+
+Use `XLSXCellEditor` with an exact worksheet name and an A1 address. Each edit supplies the expected original value. The editor validates the entire batch of up to 256 edits before producing the new workbook bytes.
+
+```swift
+let editor = XLSXCellEditor()
+let address = XLSXCellEditor.Address(sheetName: "Forecast", cell: "B2")
+let previous = try editor.value(at: address, in: workbook)
+let revised = try editor.applyEdits([
+    .init(address: address, expected: .number(42), replacement: .number(48)),
+], to: workbook)
+```
+
+The editor supports finite numeric literals and plain inline or shared text in UTF-8 Transitional and Strict OOXML parts. A replacement uses the same value type. Edits preserve cell-level formatting and formula expressions. A shared-text edit changes the chosen cell alone, using inline text for the replacement.
+
+Formula cells, rich text, protected sheets, merged ranges, signed workbooks, and other specialized storage require a different editing workflow. Automatic calculation workbooks request recalculation on open. For manual calculation workbooks, use the spreadsheet application's calculation command. Data-only readers will see the previous cached formula results until the workbook recalculates.
 
 ## Migration from 0.1.2
 
