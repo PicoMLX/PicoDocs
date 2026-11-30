@@ -91,8 +91,10 @@ struct OCRTests {
     }
 
     private struct StubOCR: OCRService {
+        var text: @Sendable (CGImage) -> String = { _ in "Text from the injected service" }
+
         func recognizeText(in image: CGImage, languages: [String]?) async throws -> String {
-            "Text from the injected service"
+            text(image)
         }
     }
 
@@ -112,18 +114,18 @@ struct OCRTests {
         }
     }
 
-    @Test("Multi-page TIFF OCRs every page, not just the first")
+    @Test("Multi-page TIFF sends each frame to OCR in page order")
     func multiPageTIFF() async throws {
         let tiff = Self.tiffData([
-            Self.makeTextImage("First TIFF Page"),
-            Self.makeTextImage("Second TIFF Page"),
+            Self.makeTextImage("First", width: 320),
+            Self.makeTextImage("Second", width: 480),
         ])
-        let result = try await PicoDocsEngine.convert(data: tiff, filename: "scan.tiff")
-        let md = result.markdown()
-        #expect(md.localizedCaseInsensitiveContains("First"))
-        #expect(md.localizedCaseInsensitiveContains("Second"))
-        // One section per page (vs. the single-frame path's one section).
-        #expect(result.sections.filter { $0.metadata["extractionMethod"] == "vision-ocr" }.count >= 2)
+        let converter = ImageOCRConverter(ocr: StubOCR { "Page width \($0.width)" })
+        let info = StreamInfo(filename: "scan.tiff", utType: .tiff, detectedFormat: .image)
+        let result = try await converter.convert(tiff, info: info)
+        #expect(result.sections.map(\.markdown) == ["Page width 320", "Page width 480"])
+        #expect(result.sections.map(\.pageRange) == [1...1, 2...2])
+        #expect(result.sections.map { $0.metadata["extractionMethod"] } == ["ocr", "ocr"])
     }
 
     #if canImport(PDFKit)
@@ -159,30 +161,37 @@ struct OCRTests {
             text: "Selectable Layer Text",
             image: Self.makeTextImage("Scanned Second Page")
         )
-        let result = try await PicoDocsEngine.convert(data: pdf, filename: "mixed.pdf")
+        let registry = DocumentConverterRegistry().registering(PDFConverter(ocr: StubOCR()))
+        let result = try await PicoDocsEngine.convert(data: pdf, filename: "mixed.pdf", registry: registry)
         #expect(result.sections.map(\.pageRange) == [1...1, 2...2])
-        #expect(result.sections.map { $0.metadata["extractionMethod"] } == ["pdfkit", "vision-ocr"])
-        let md = result.markdown()
-        #expect(md.localizedCaseInsensitiveContains("Selectable"))
-        #expect(md.localizedCaseInsensitiveContains("Scanned"))
+        #expect(result.sections.map { $0.metadata["extractionMethod"] } == ["pdfkit", "ocr"])
+        #expect(result.sections.map(\.markdown) == ["Selectable Layer Text", "Text from the injected service"])
     }
 
-    @Test("PDF OCR renders the crop box, ignoring content outside it")
-    func pdfCropBox() async throws {
-        // "VISIBLE" in the bottom half, "HIDDEN" in the top half (origin bottom-left).
-        let image = Self.makeStackedImage(lower: "VISIBLE", upper: "HIDDEN")
-        let document = PDFDocument(data: Self.imageOnlyPDF(image))!
-        let page = document.page(at: 0)!
-        // Crop to the bottom half, excluding the upper "HIDDEN".
-        page.setBounds(
-            CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height / 2)),
-            for: .cropBox
-        )
-        let cropped = document.dataRepresentation()!
+    @Test("PDF OCR renders only the visible crop box")
+    func pdfCropBox() throws {
+        let image = Self.splitColorImage()
+        let source = try #require(PDFDocument(data: Self.imageOnlyPDF(image)))
+        let sourcePage = try #require(source.page(at: 0))
+        sourcePage.setBounds(CGRect(x: 0, y: 0, width: 200, height: 100), for: .cropBox)
+        let croppedData = try #require(source.dataRepresentation())
+        let cropped = try #require(PDFDocument(data: croppedData))
+        let page = try #require(cropped.page(at: 0))
+        let rendered = try #require(PDFConverter.renderImage(of: page, dpi: 72))
+        #expect(rendered.width == 200)
+        #expect(rendered.height == 100)
 
-        let md = try await PicoDocsEngine.convert(data: cropped, filename: "cropped.pdf").markdown()
-        #expect(md.localizedCaseInsensitiveContains("VISIBLE"))
-        #expect(!md.localizedCaseInsensitiveContains("HIDDEN"))
+        let sample = try #require(rendered.cropping(to: CGRect(x: 100, y: 50, width: 1, height: 1)))
+        var pixel = [UInt8](repeating: 0, count: 4)
+        try pixel.withUnsafeMutableBytes { buffer in
+            let context = try #require(CGContext(
+                data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
+            ))
+            context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        #expect(pixel[0] > 200 && pixel[1] < 30 && pixel[2] < 30)
     }
 
     @Test("PDF page rotation swaps the rendered OCR bitmap dimensions")
@@ -293,30 +302,16 @@ struct OCRTests {
         return data as Data
     }
 
-    /// Image with `lower` text in the bottom half and `upper` in the top half
-    /// (origin bottom-left), so a crop box over the bottom half excludes `upper`.
-    private static func makeStackedImage(lower: String, upper: String, width: Int = 1000, halfHeight: Int = 260, fontSize: CGFloat = 72) -> CGImage {
-        let height = halfHeight * 2
+    /// Red below the crop boundary and blue above it.
+    private static func splitColorImage() -> CGImage {
         let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            data: nil, width: 200, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         )!
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        let font = CTFontCreateWithName("Helvetica-Bold" as CFString, fontSize, nil)
-        func draw(_ string: String, baselineY: CGFloat) {
-            let attributes: [CFString: Any] = [
-                kCTFontAttributeName: font,
-                kCTForegroundColorAttributeName: CGColor(gray: 0, alpha: 1),
-            ]
-            let attributed = CFAttributedStringCreate(nil, string as CFString, attributes as CFDictionary)!
-            let line = CTLineCreateWithAttributedString(attributed)
-            context.textPosition = CGPoint(x: 30, y: baselineY)
-            CTLineDraw(line, context)
-        }
-        let half = CGFloat(halfHeight)
-        draw(lower, baselineY: half / 2 - fontSize / 3)         // bottom half
-        draw(upper, baselineY: half + half / 2 - fontSize / 3)  // top half
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
+        context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 100, width: 200, height: 100))
         return context.makeImage()!
     }
     #endif
