@@ -51,11 +51,11 @@ public struct CSVConverter: DocumentConverter {
     private static func csvField(_ value: String) -> String {
         // Quote on delimiters/quotes/newlines, and also on leading/trailing
         // whitespace (otherwise parsers that strip unquoted fields would drop it).
-        let hasEdgeWhitespace = value.first == " " || value.last == " "
-            || value.first == "\t" || value.last == "\t"
-        if hasEdgeWhitespace
-            || value.contains(",") || value.contains("\"")
-            || value.contains("\n") || value.contains("\r") {
+        let scalars = value.unicodeScalars
+        let hasEdgeWhitespace = scalars.first == " " || scalars.last == " "
+            || scalars.first == "\t" || scalars.last == "\t"
+        // CRLF is one Character, but the CSV delimiters are ASCII scalars.
+        if hasEdgeWhitespace || scalars.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" }) {
             return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
         }
         return value

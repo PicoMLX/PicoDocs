@@ -20,6 +20,8 @@ struct CorpusTests {
 
         let result = try await PicoDocsEngine.convert(data: data, filename: filename)
         #expect(result.sections.map(\.kind) == [.table])
+        let exported = try DocumentRenderer.render(result, to: .csv)
+        #expect(CSVConverter.parseCSV(exported) == rows)
     }
 
     @Test("PPTX tables authored by python-pptx retain grid alignment across merged cells")
