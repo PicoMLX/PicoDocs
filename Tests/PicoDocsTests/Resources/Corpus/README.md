@@ -10,6 +10,8 @@ These fixtures and reference outputs come from the upstream commits below. `Corp
 | `poi/SimpleStrict.xlsx` | `test-data/spreadsheet/SimpleStrict.xlsx` | Strict OOXML namespaces |
 | `poi/SimpleMacro.xlsm` | `test-data/spreadsheet/SimpleMacro.xlsm` | Unrelated VBA project relationship |
 | `poi/CustomXMLMappings.xlsx` | `test-data/spreadsheet/CustomXMLMappings.xlsx` | Unrelated custom XML relationship |
+| `poi/59746_NoRowNums.xlsx` | `test-data/spreadsheet/59746_NoRowNums.xlsx` | Implicit row and cell coordinates |
+| `poi/InlineString.xlsx` | `test-data/spreadsheet/InlineString.xlsx` | Rich inline strings and implicit cell coordinates |
 | `tika/testEPUB.epub` | `tika-parser-miscoffice-module` test documents | Chapter spine order, headings, and lists |
 | `readability/dev418.html` | `test/test-pages/dev418/source.html` | Article and section headings |
 
