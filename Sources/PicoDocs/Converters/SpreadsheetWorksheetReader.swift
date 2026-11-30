@@ -39,6 +39,7 @@ enum SpreadsheetWorksheetReader {
             "",
             "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
             "http://purl.oclc.org/ooxml/spreadsheetml/main",
+            "http://schemas.microsoft.com/office/excel/2006/2",
         ]
 
         private let hasSharedStrings: Bool

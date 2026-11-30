@@ -2,14 +2,10 @@
 //  SpreadsheetConverter.swift
 //  PicoDocs
 //
-//  Converts XLSX workbooks to Markdown tables via CoreXLSX — one structured
-//  section per worksheet. Lifts the proven logic from the old ExcelParser into
-//  the converter shape. (The xlsx failure in issue #2 was content-type
-//  detection, fixed in Phase 0, not the spreadsheet parsing itself.)
+//  Converts XLSX workbook parts into one Markdown and CSV section per worksheet.
 //
 
 import Foundation
-import CoreXLSX
 import ZIPFoundation
 
 public struct SpreadsheetConverter: DocumentConverter {
@@ -22,72 +18,42 @@ public struct SpreadsheetConverter: DocumentConverter {
 
     public func convert(_ data: Data, info: StreamInfo) async throws -> ConverterResult {
         try Task.checkCancellation()
-        let file = try XLSXFile(data: data)
-        // CoreXLSX's archive is private. A metadata-only handle reuses the same
-        // root relationship, XML admission, CRC and cancellation policy as DOCX.
-        guard let archive = Archive(data: data, accessMode: .read) else { throw PicoDocsError.fileCorrupted }
+        guard let archive = try? Archive(data: data, accessMode: .read, pathEncoding: nil) else {
+            throw PicoDocsError.fileCorrupted
+        }
+        let package = try SpreadsheetPackage(archive: archive)
         let properties = try WordConverter.coreProperties(archive)
-        // A workbook may have no shared-strings part (e.g. numbers-only, or
-        // inline strings); don't fail the whole conversion when it's absent.
-        let sharedStrings = (try? file.parseSharedStrings())?.items
-        let origin = ColumnReference("A")!
+        let sharedStrings = try package.sharedStringsPath.map { path in
+            try SpreadsheetSharedStrings.read(package.readPart(path, maximumBytes: SpreadsheetSharedStrings.maximumPartBytes))
+        }
 
         var sections: [DocumentSection] = []
-        var sheetNames: [String] = []
         var projectionBudget = SpreadsheetProjectionBudget()
 
-        for workbook in try file.parseWorkbooks() {
-            for (name, path) in try file.parseWorksheetPathsAndNames(workbook: workbook) {
-                try Task.checkCancellation()
-                let worksheet = try file.parseWorksheet(at: path)
-                let rows = (worksheet.data?.rows ?? []).lazy.map { row in
-                    SheetRow(index: row.reference, cells: row.cells.lazy.map { cell in
-                        SheetCell(
-                            row: cell.reference.row,
-                            column: origin.distance(to: cell.reference.column),
-                            value: Self.sheetValue(cell, hasSharedStrings: sharedStrings != nil)
-                        )
-                    })
-                }
-                let table = try Self.markdownTable(
-                    rows: rows,
-                    sharedString: { index in
-                        guard let sharedStrings, sharedStrings.indices.contains(index) else { return nil }
-                        return sharedStrings[index].text
-                    },
-                    sheetName: name,
-                    projectionBudget: &projectionBudget
-                )
-
-                if let name { sheetNames.append(name) }
-                sections.append(DocumentSection(
-                    title: name,
-                    kind: .sheet,
-                    markdown: table.markdown,
-                    sheetName: name,
-                    metadata: ["csv": table.csv]
-                ))
-            }
+        for sheet in package.sheets {
+            let part = try package.readPart(sheet.partPath, maximumBytes: SpreadsheetWorksheetReader.maximumPartBytes)
+            let rows = try SpreadsheetWorksheetReader.read(part, hasSharedStrings: sharedStrings != nil)
+            let table = try Self.markdownTable(
+                rows: rows,
+                sharedString: { index in
+                    guard let sharedStrings, sharedStrings.indices.contains(index) else { return nil }
+                    return sharedStrings[index]
+                },
+                sheetName: sheet.name,
+                projectionBudget: &projectionBudget
+            )
+            sections.append(DocumentSection(
+                title: sheet.name,
+                kind: .sheet,
+                markdown: table.markdown,
+                sheetName: sheet.name,
+                metadata: ["csv": table.csv]
+            ))
         }
 
         guard !sections.isEmpty else { throw PicoDocsError.emptyDocument }
-        let title = properties.title ?? (sheetNames.isEmpty ? info.filename : sheetNames.joined(separator: ", "))
+        let title = properties.title ?? package.sheets.map(\.name).joined(separator: ", ")
         return ConverterResult(title: title, author: properties.author, sections: sections)
-    }
-
-    private static func sheetValue(_ cell: Cell, hasSharedStrings: Bool) -> SheetValue? {
-        let inline = cell.inlineString?.text
-        let raw = cell.value
-        if cell.type == .sharedString, let raw,
-           let index = Int(raw) ?? Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            return .sharedString(index, fallback: inline ?? raw)
-        }
-        // Preserve CoreXLSX's cached-value preference when a shared-strings
-        // table is present and no index can be resolved from this cell.
-        if hasSharedStrings, let raw {
-            return .literal(raw)
-        }
-        return inline.map(SheetValue.inlineString) ?? raw.map(SheetValue.literal)
     }
 
     // MARK: - Markdown table
@@ -100,6 +66,7 @@ public struct SpreadsheetConverter: DocumentConverter {
         isCancelled: () -> Bool = { Task.isCancelled }
     ) throws -> (markdown: String, csv: String) where Rows.Element == SheetRow<Cells> {
         var columnCount = 0, rowCount = 0
+        var valueColumnCount = 0, valueRowCount = 0
         try projectionBudget.reservePhysicalRows(rows.count)
         // Both passes below visit every admitted row and cell (up to a million)
         // before `materializeGrid` checks cancellation, so poll as they go.
@@ -119,7 +86,17 @@ public struct SpreadsheetConverter: DocumentConverter {
                 guard column >= 0, column < 16_384 else { throw PicoDocsError.parsingError }
                 guard seenColumns.insert(column).inserted else { throw PicoDocsError.fileCorrupted }
                 columnCount = max(columnCount, column + 1)
+                if cell.value != nil {
+                    valueRowCount = max(valueRowCount, Int(clamping: row.index))
+                    valueColumnCount = max(valueColumnCount, column + 1)
+                }
             }
+        }
+        // Preserve formatting-only positions when the dense grid fits.
+        // Some workbooks apply styles through the last Excel row or column.
+        if columnCount > 0, rowCount > 1_000_000 / columnCount {
+            rowCount = valueRowCount
+            columnCount = valueColumnCount
         }
         guard columnCount > 0 else {
             try projectionBudget.reserveGrid(rows: 0, columns: 0, name: sheetName)
@@ -139,16 +116,18 @@ public struct SpreadsheetConverter: DocumentConverter {
             try checkpoint(&visits, isCancelled)
             let rowIndex = Int(clamping: row.index)
             guard rowIndex > 0 else { throw PicoDocsError.fileCorrupted }
-            var values = grid[rowIndex] ?? Array(repeating: "", count: columnCount)
+            let insideGrid = rowIndex <= rowCount
+            var values = insideGrid ? Array(repeating: "", count: columnCount) : []
             for cell in row.cells {
                 try checkpoint(&visits, isCancelled)
+                guard let cellValue = cell.value else { continue }
                 let column = cell.column
-                guard column >= 0, column < columnCount else { throw PicoDocsError.fileCorrupted }
-                let value = cellText(cell.value, sharedString: sharedString)
+                guard insideGrid, column >= 0, column < columnCount else { throw PicoDocsError.fileCorrupted }
+                let value = cellText(cellValue, sharedString: sharedString)
                 try projectionBudget.reserveValue(value)
                 values[column] = value
             }
-            grid[rowIndex] = values
+            if insideGrid { grid[rowIndex] = values }
         }
         return try materializeGrid(grid, rows: rowCount, columns: columnCount, sheetName: sheetName)
     }
@@ -174,15 +153,13 @@ public struct SpreadsheetConverter: DocumentConverter {
         return (out, csvRows.joined(separator: "\n"))
     }
 
-    private static func cellText(_ value: SheetValue?, sharedString: (Int) -> String?) -> String {
+    private static func cellText(_ value: SheetValue, sharedString: (Int) -> String?) -> String {
         let raw: String
         switch value {
         case let .sharedString(index, fallback):
             raw = sharedString(index) ?? fallback
         case let .inlineString(text), let .literal(text):
             raw = text
-        case nil:
-            raw = ""
         }
         return SpreadsheetMLText.decode(raw)
     }

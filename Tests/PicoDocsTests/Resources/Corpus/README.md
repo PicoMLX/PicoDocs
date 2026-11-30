@@ -15,7 +15,9 @@ These fixtures and reference outputs come from the upstream commits below. `Corp
 | `poi/56511.xlsx` | `test-data/spreadsheet/56511.xlsx` | Plain and multi-run shared strings |
 | `poi/sample-beta.xlsx` | `test-data/spreadsheet/sample-beta.xlsx` | Legacy Office 2007 beta shared-string items |
 | `poi/poc-shared-strings.xlsx` | `test-data/spreadsheet/poc-shared-strings.xlsx` | Rejects an oversized shared-string item |
+| `poi/60384.xlsx` | `test-data/spreadsheet/60384.xlsx` | Style-only terminal rows at Excel’s row limit |
 | `tika/testEPUB.epub` | `tika-parser-miscoffice-module` test documents | Chapter spine order, headings, and lists |
+| `tika/testEXCEL_signed.xlsx` | `tika-parser-microsoft-module` test documents | Workbook with a digital-signature relationship |
 | `readability/dev418.html` | `test/test-pages/dev418/source.html` | Article and section headings |
 
 The three csv-spectrum `*_crlf.csv` fixtures have CRLF line endings, including inside quoted cells. Their upstream Git blobs use LF. All other fixture and reference files match their upstream blobs byte for byte.

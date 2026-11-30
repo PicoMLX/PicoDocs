@@ -14,7 +14,9 @@ struct SpreadsheetPackage {
     let sheets: [Sheet]
     let sharedStringsPath: String?
 
+    private let package: PowerPointPackage
     private static let metadataLimit = 8 * 1024 * 1024
+    private static let betaNamespace = "http://schemas.microsoft.com/office/excel/2006/2"
     private static let officeRelationshipNamespaces = [
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
         "http://purl.oclc.org/ooxml/officeDocument/relationships",
@@ -22,20 +24,28 @@ struct SpreadsheetPackage {
 
     init(archive: Archive) throws {
         // PowerPoint uses the same OPC entry identities and bounded ZIP reads.
-        let package = PowerPointPackage(
-            archive: archive, entryLimit: Self.metadataLimit, totalLimit: 2 * Self.metadataLimit
-        )
-        let root = try Self.parse(.relationships, from: "_rels/.rels", in: package)
+        let package = PowerPointPackage(archive: archive)
+        self.package = package
+        var remainingMetadataBytes = 2 * Self.metadataLimit
+        let root = try Self.parse(.relationships, from: "_rels/.rels", in: package, remainingBytes: &remainingMetadataBytes)
         let offices = root.relationships.values.filter { $0.isType("officeDocument") }
         guard offices.count == 1, let office = offices.first else { throw PicoDocsError.fileCorrupted }
         let workbookPath = try office.path(relativeTo: "", in: package)
         let directory = (workbookPath as NSString).deletingLastPathComponent
         let workbookName = (workbookPath as NSString).lastPathComponent
         let prefix = directory.isEmpty ? "" : directory + "/"
-        let links = try Self.parse(.relationships, from: prefix + "_rels/" + workbookName + ".rels", in: package)
-        let workbook = try Self.parse(.workbook, from: workbookPath, in: package)
+        let links = try Self.parse(
+            .relationships, from: prefix + "_rels/" + workbookName + ".rels",
+            in: package, remainingBytes: &remainingMetadataBytes
+        )
+        let workbook = try Self.parse(.workbook, from: workbookPath, in: package, remainingBytes: &remainingMetadataBytes)
 
-        sheets = try workbook.sheets.compactMap { reference in
+        // Preserve the previous import order for Office 2007 beta packages.
+        // Current OOXML packages follow the workbook's declared sheet order.
+        let references = workbook.isBetaWorkbook ? workbook.sheets.sorted {
+            (links.relationships[$0.id]?.order ?? Int.max) < (links.relationships[$1.id]?.order ?? Int.max)
+        } : workbook.sheets
+        sheets = try references.compactMap { reference in
             try Task.checkCancellation()
             guard let relationship = links.relationships[reference.id] else { throw PicoDocsError.fileCorrupted }
             guard relationship.isType("worksheet") else { return nil }
@@ -43,14 +53,29 @@ struct SpreadsheetPackage {
         }
         let strings = links.relationships.values.filter { $0.isType("sharedStrings") }
         guard strings.count <= 1 else { throw PicoDocsError.fileCorrupted }
-        sharedStringsPath = try strings.first?.path(relativeTo: directory, in: package)
+        if let stringsLink = strings.first {
+            sharedStringsPath = try stringsLink.path(relativeTo: directory, in: package)
+        } else {
+            // Older imports supported conventional workbooks whose producer
+            // omitted the relationship for the conventional shared-string part.
+            let conventional = workbookPath == "xl/workbook.xml" ? package.entry("xl/sharedStrings.xml") : nil
+            sharedStringsPath = conventional?.type == .file ? conventional?.path : nil
+        }
         try package.check()
+    }
+
+    func readPart(_ path: String, maximumBytes: Int) throws -> Data {
+        let data = package.read(path, maximumBytes: maximumBytes)
+        try package.check()
+        guard let data else { throw PicoDocsError.fileCorrupted }
+        return data
     }
 
     private struct Relationship {
         let type: String
         let target: String
         let mode: String?
+        let order: Int
 
         func isType(_ name: String) -> Bool {
             SpreadsheetPackage.officeRelationshipNamespaces.contains { type == $0 + "/" + name }
@@ -91,18 +116,22 @@ struct SpreadsheetPackage {
                 return element == "workbook" && [
                     "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
                     "http://purl.oclc.org/ooxml/spreadsheetml/main",
+                    SpreadsheetPackage.betaNamespace,
                 ].contains(namespace ?? "")
             }
         }
     }
 
-    private static func parse(_ metadata: Metadata, from path: String, in package: PowerPointPackage) throws -> MetadataParser {
-        let data = package.read(path)
+    private static func parse(
+        _ metadata: Metadata, from path: String, in package: PowerPointPackage, remainingBytes: inout Int
+    ) throws -> MetadataParser {
+        let data = package.read(path, maximumBytes: min(metadataLimit, remainingBytes))
         try package.check()
         guard let data, PowerPointXML.lexicalPreflight(data) else {
             try Task.checkCancellation()
             throw PicoDocsError.fileCorrupted
         }
+        remainingBytes -= data.count
         let delegate = MetadataParser(metadata: metadata)
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true
@@ -121,6 +150,7 @@ struct SpreadsheetPackage {
         var sheets: [(name: String, id: String)] = []
         var sawRoot = false
         private var rootNamespace: String?
+        var isBetaWorkbook: Bool { rootNamespace == SpreadsheetPackage.betaNamespace }
         private var depth = 0
         private var inSheets = false
         private var namespaces: [String: [String]] = [:]
@@ -157,7 +187,8 @@ struct SpreadsheetPackage {
                 }
                 relationships[id] = Relationship(type: PowerPointConverter.collapsedXMLURI(type),
                                                  target: target,
-                                                 mode: attributes["TargetMode"])
+                                                 mode: attributes["TargetMode"],
+                                                 order: relationships.count)
             case .workbook:
                 if depth == 2 { inSheets = element == "sheets" }
                 guard depth == 3, inSheets, element == "sheet" else { return }
