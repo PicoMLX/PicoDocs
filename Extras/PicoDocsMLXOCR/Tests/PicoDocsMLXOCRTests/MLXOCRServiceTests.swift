@@ -24,7 +24,7 @@ struct MLXOCRServiceTests {
         let source = """
             # Statement
 
-            <table><tr><th>Item</th><th>Count</th></tr><tr><td>Spoons</td><td>2</td></tr></table>
+            <table><tr><th>Item</th><th>Count</th></tr><tr><td>Spoons<think>internal output</think></td><td>2</td></tr></table>
             <script>hidden text</script>
             """
         let result = try await MLXOCRService.structuredMarkdown(source)
@@ -32,6 +32,7 @@ struct MLXOCRServiceTests {
         #expect(result.contains("| Item | Count |"))
         #expect(result.contains("| Spoons | 2 |"))
         #expect(!result.contains("hidden text"))
+        #expect(!result.contains("internal output"))
     }
 
     @Test func literalMarkupSurvivesInlineAndFencedCode() throws {

@@ -87,28 +87,30 @@ public struct PDFConverter: DocumentConverter {
             #if canImport(Vision)
             if info.enableOCR {
                 let boxedPage = UnsafeSendableBox(page)
+                let result: OCRResult
                 do {
                     let image = try await VisionOCRService.runOffCooperativePool {
                         Self.renderImage(of: boxedPage.value, dpi: Self.ocrRenderDPI)
                     }
                     try Task.checkCancellation()
                     guard let image else { continue }
-                    let result = try await ocr.recognize(in: image, languages: nil)
-                    try Task.checkCancellation()
-                    let content = try markdown.project(result)
-                    if !content.text.isEmpty {
-                        if content.structured { structuredIndices.insert(sections.count) }
-                        sections.append(DocumentSection(
-                            kind: .body,
-                            markdown: content.text,
-                            pageRange: pageNumber...pageNumber,
-                            metadata: ["extractionMethod": ocr is VisionOCRService ? "vision-ocr" : "ocr"]
-                        ))
-                    }
+                    result = try await ocr.recognize(in: image, languages: nil)
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
                     firstOCRError = firstOCRError ?? error
+                    continue
+                }
+                try Task.checkCancellation()
+                let content = try markdown.project(result)
+                if !content.text.isEmpty {
+                    if content.structured { structuredIndices.insert(sections.count) }
+                    sections.append(DocumentSection(
+                        kind: .body,
+                        markdown: content.text,
+                        pageRange: pageNumber...pageNumber,
+                        metadata: ["extractionMethod": ocr is VisionOCRService ? "vision-ocr" : "ocr"]
+                    ))
                 }
             }
             #endif

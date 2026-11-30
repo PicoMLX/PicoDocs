@@ -215,6 +215,24 @@ struct OCRTests {
         #expect(try DocumentRenderer.render(result, to: .plaintext).contains(list))
     }
 
+    @Test func structuredOCRPreservesInlineCodeWhitespace() throws {
+        let code = #"print("a  b")"#
+        var projection = OCRMarkdown()
+        let page = try projection.project(OCRResult(text: "", markdown: "Run `\(code)`."))
+        #expect(page.text.contains(code))
+        let result = ConverterResult(sections: [.init(markdown: page.text)])
+        #expect(try DocumentRenderer.render(result, to: .plaintext).contains(code))
+    }
+
+    @Test func structuredMultiPageTIFFRejectsExhaustedDocumentBudget() async throws {
+        let tiff = Self.tiffData([Self.makeTextImage("First"), Self.makeTextImage("Second")])
+        let markdown = "Start" + String(repeating: "\n", count: 55_000) + "End"
+        let registry = DocumentConverterRegistry().registering(ImageOCRConverter(ocr: StructuredOCR(markdown: markdown)))
+        await #expect(throws: PicoDocsError.fileCorrupted) {
+            _ = try await PicoDocsEngine.convert(data: tiff, filename: "scan.tiff", registry: registry)
+        }
+    }
+
     @Test func imageUsesInjectedOCRService() async throws {
         let png = Self.pngData(Self.makeTextImage("Source bitmap text"))
         let registry = DocumentConverterRegistry().registering(ImageOCRConverter(ocr: StubOCR()))
@@ -292,6 +310,15 @@ struct OCRTests {
         #expect(result.sections.map(\.pageRange) == [1...1, 2...2])
         #expect(result.sections.map { $0.metadata["extractionMethod"] } == ["pdfkit", "ocr"])
         #expect(result.sections.map(\.markdown) == ["Selectable Layer Text", Self.ocrTable])
+    }
+
+    @Test func structuredPDFOCRRejectsBudgetExceededAfterSelectableText() async throws {
+        let pdf = Self.textThenImagePDF(text: "Selectable text", image: Self.makeTextImage("Scanned page"))
+        let markdown = String(repeating: "\n", count: 100_001)
+        let registry = DocumentConverterRegistry().registering(PDFConverter(ocr: StructuredOCR(markdown: markdown)))
+        await #expect(throws: PicoDocsError.fileCorrupted) {
+            _ = try await PicoDocsEngine.convert(data: pdf, filename: "scan.pdf", registry: registry)
+        }
     }
 
     @Test("PDF OCR renders only the visible crop box")

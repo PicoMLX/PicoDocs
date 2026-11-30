@@ -123,9 +123,7 @@ public struct MLXOCRService: OCRService {
             case .markdown(let text):
                 return text
             case .table(let html):
-                let document = try SwiftSoup.parseBodyFragment(html)
-                try document.select("script,style,think").remove()
-                return try document.text()
+                return try sanitizedTable(html).text()
             }
         }.joined()
         let section = ConverterResult(sections: [.init(markdown: text)])
@@ -141,8 +139,10 @@ public struct MLXOCRService: OCRService {
                 markdown += text
             case .table(let html):
                 let info = StreamInfo(filename: "ocr-table.html", detectedFormat: .html, enhanceReadability: false)
+                let table = try sanitizedTable(html)
+                _ = table.outputSettings().prettyPrint(pretty: false)
                 do {
-                    let converted = try await HTMLConverter().convert(Data(html.utf8), info: info)
+                    let converted = try await HTMLConverter().convert(Data(table.outerHtml().utf8), info: info)
                     markdown += "\n\n" + converted.markdown() + "\n\n"
                 } catch PicoDocsError.emptyDocument {
                     continue
@@ -150,6 +150,12 @@ public struct MLXOCRService: OCRService {
             }
         }
         return markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func sanitizedTable(_ html: String) throws -> SwiftSoup.Document {
+        let document = try SwiftSoup.parseBodyFragment(html)
+        try document.select("script,style,think").remove()
+        return document
     }
 
     private enum ModelFragment {

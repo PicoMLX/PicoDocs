@@ -106,7 +106,7 @@ enum HTMLToMarkdown {
             if element.parent()?.tagName().lowercased() == "pre" {
                 renderChildren(of: element, into: &out, preserveWhitespace: true, inList: inList, depth: depth) // inside a fenced block
             } else {
-                let t = (try? element.text()) ?? ""
+                let t = (try? element.text(trimAndNormaliseWhitespace: false)) ?? ""
                 if !t.isEmpty {
                     let fence = MarkdownLiteral.codeFence(t, minimum: 1, checkCancellation: {})
                     let padding = t.hasPrefix("`") || t.hasSuffix("`") ? " " : ""

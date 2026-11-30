@@ -66,6 +66,7 @@ public struct ImageOCRConverter: DocumentConverter {
         var firstError: Error?
         for index in 0..<frameCount {
             try Task.checkCancellation()
+            let result: OCRResult
             do {
                 let image = try await VisionOCRService.runOffCooperativePool { () throws -> CGImage? in
                     guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
@@ -78,17 +79,18 @@ public struct ImageOCRConverter: DocumentConverter {
                     frameTexts.append("")
                     continue
                 }
-                let result = try await ocr.recognize(in: image, languages: nil)
-                try Task.checkCancellation()
-                let page = try markdown.project(result)
-                if page.structured { structuredFrames.insert(index) }
-                frameTexts.append(page.text)
+                result = try await ocr.recognize(in: image, languages: nil)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 firstError = firstError ?? error
                 frameTexts.append("")
+                continue
             }
+            try Task.checkCancellation()
+            let page = try markdown.project(result)
+            if page.structured { structuredFrames.insert(index) }
+            frameTexts.append(page.text)
         }
 
         if frameTexts.allSatisfy({ $0.isEmpty }), let firstError {

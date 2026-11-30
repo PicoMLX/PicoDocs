@@ -69,7 +69,7 @@ struct OCRMarkdown {
                 let discard = discardedTags.contains(name)
                 let bareTag = match.range.length == 2 + nameRange.length + slash.utf16.count
                 // Unknown bare angle placeholders such as <account> are text.
-                if bareTag && !discard && !Tag.isKnownTag(name) { return }
+                if bareTag && !discard && (try? Tag.valueOf(name))?.isKnownTag() != true { return }
                 delimiters = discard && !token.hasSuffix("/>") ? "<\(slash)\(name)>" : ""
             }
             do {
