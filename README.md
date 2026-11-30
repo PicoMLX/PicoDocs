@@ -13,7 +13,7 @@ PicoDocs supports and processes a variety of document formats:
 - **Text Output**: Render Markdown, HTML, XML, CSV, or plain text. The structured `ConverterResult` is also `Codable`.
 - **In-place Editing**: Preserve formatting when changing supported DOCX text, Pages body text, Excel cells, PowerPoint text runs, and Keynote slide labels.
 - **Content Cleanup**: Utilizes Readability to clean HTML content, enhancing focus on the main content similar to Safari's Reader View.
-- **OCR**: On-device text recognition (Apple Vision) for standalone images and scanned / image-only PDF pages — no model bundle or cloud service. Enabled by default; toggle with `enableOCR`.
+- **OCR**: On-device text recognition (Apple Vision) for standalone images and scanned / image-only PDF pages — no model bundle or cloud service. Enabled by default; toggle with `enableOCR`. An [optional MLX package](Extras/PicoDocsMLXOCR/README.md) is available for Apple silicon Macs.
 - **Unicode Sanitization** *(opt-in)*: On request (`sanitizeUnicode: true`), cleans extracted text for LLM/RAG use — canonical (NFC) normalization, removal of invisible/control characters (zero-width, bidi, soft hyphen, BOM), and folding of Unicode whitespace/line separators to ASCII — while preserving visible typography (and ZWJ/ZWNJ joiners). Off by default while it post-processes generated Markdown; per-converter integration is planned.
 - **Multiple Sources**: Reads local files and iCloud files.
 
