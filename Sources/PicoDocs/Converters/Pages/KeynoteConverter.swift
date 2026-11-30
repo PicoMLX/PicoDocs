@@ -219,26 +219,23 @@ public struct KeynoteConverter: DocumentConverter {
     private func iwaComponents(in archive: Archive) throws -> [Component] {
         var components: [Component] = []
         var componentBudget = IWAComponentBudget()
-        var indexEntry: Entry?
-        for entry in archive {
-            try componentBudget.scan(entry.path)
-            if entry.path == "Index.zip", indexEntry == nil { indexEntry = entry }
-            guard entry.type == .file, entry.path.hasPrefix("Index/"), entry.path.hasSuffix(".iwa") else { continue }
-            try componentBudget.retainComponent(entry.path)
+        let package = try IWAPackageIndex.scan(archive, budget: &componentBudget)
+        for (path, entry) in package.loose {
+            try componentBudget.retainComponent(path)
             guard let data = try ZIPEntryReader.read(archive, entry: entry) else {
                 // A present-but-unreadable slide is corruption (primary content);
                 // auxiliary components are skipped leniently.
-                if Self.isSlide(entry.path) { throw PicoDocsError.fileCorrupted }
+                if Self.isSlide(path) { throw PicoDocsError.fileCorrupted }
                 continue
             }
-            components.append((entry.path, [UInt8](data)))
+            components.append((path, [UInt8](data)))
         }
         if !components.isEmpty { return components }
 
         // Nested layout: slides live inside Index.zip. If that container is present
         // but can't be read/opened, the file is corrupt — not an unsupported
         // layout — so surface that distinctly rather than failing silently.
-        if let indexEntry {
+        if let indexEntry = package.nested {
             guard let indexZip = try ZIPEntryReader.read(archive, entry: indexEntry),
                   let inner = Archive(data: indexZip, accessMode: .read) else {
                 throw PicoDocsError.fileCorrupted
