@@ -16,6 +16,7 @@ These fixtures and reference outputs come from the upstream commits below. `Corp
 | `poi/sample-beta.xlsx` | `test-data/spreadsheet/sample-beta.xlsx` | Legacy Office 2007 beta shared-string items |
 | `poi/poc-shared-strings.xlsx` | `test-data/spreadsheet/poc-shared-strings.xlsx` | Rejects an oversized shared-string item |
 | `poi/60384.xlsx` | `test-data/spreadsheet/60384.xlsx` | Style-only terminal rows at Excel’s row limit |
+| `poi/FormulaEvalTestData_Copy.xlsx` | `test-data/spreadsheet/FormulaEvalTestData_Copy.xlsx` | Shared-string references, styled numbers, dependent formulas, and preserving unrelated worksheets during editing |
 | `tika/testEPUB.epub` | `tika-parser-miscoffice-module` test documents | Chapter spine order, headings, and lists |
 | `tika/testEXCEL_signed.xlsx` | `tika-parser-microsoft-module` test documents | Workbook with a digital-signature relationship |
 | `readability/dev418.html` | `test/test-pages/dev418/source.html` | Article and section headings |
