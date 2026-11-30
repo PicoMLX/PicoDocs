@@ -250,20 +250,28 @@ enum HTMLToMarkdown {
     }
 
     private static func renderList(_ element: Element, ordered: Bool, depth: Int) -> String {
+        func ordinal(_ node: Element, attribute: String) -> Int? {
+            guard let raw = try? node.attr(attribute),
+                  let value = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  (0...999_999_999).contains(value) else { return nil }
+            return value
+        }
+
         var lines: [String] = []
-        var index = 1
+        var index = ordered ? ordinal(element, attribute: "start") ?? 1 : 1
         for child in element.children().array() where child.tagName().lowercased() == "li" {
             var itemBody = ""
             renderChildren(of: child, into: &itemBody, inList: true, depth: depth)
             let text = normalizeBlankLines(itemBody).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { continue }
+            if ordered, let value = ordinal(child, attribute: "value") { index = value }
             let marker = ordered ? "\(index). " : "- "
             let indent = String(repeating: " ", count: marker.count)
             let rendered = text.components(separatedBy: "\n").enumerated().map { offset, line in
                 offset == 0 ? "\(marker)\(line)" : "\(indent)\(line)"
             }.joined(separator: "\n")
             lines.append(rendered)
-            index += 1
+            if index < 999_999_999 { index += 1 }
         }
         return lines.joined(separator: "\n")
     }
@@ -307,9 +315,11 @@ enum HTMLToMarkdown {
         s.replacingOccurrences(of: "[ \\t\\r\\n\\f]+", with: " ", options: .regularExpression)
     }
 
-    /// Collapses 3+ consecutive newlines down to a paragraph break.
+    /// Collapses consecutive paragraph breaks outside literal Markdown code.
     private static func normalizeBlankLines(_ s: String) -> String {
-        var output = s.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
+        var output = MarkdownTableCell.mapCodeSpans(s, code: { $0 }, plain: {
+            $0.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
+        })
         if let start = output.firstIndex(where: { !$0.isWhitespace }), output[start...].hasPrefix(MarkdownLiteral.listRestartBoundary) {
             let end = output.index(start, offsetBy: MarkdownLiteral.listRestartBoundary.count)
             output.removeSubrange(start..<end)

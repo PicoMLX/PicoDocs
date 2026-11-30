@@ -198,6 +198,23 @@ struct OCRTests {
         }
     }
 
+    @Test func structuredOCRPreservesListOrdinalsAndCodeBlankLines() throws {
+        let list = "42. First\n43. Second\n87. Jumped\n88. Fourth"
+        let code = "a\n\n\nb"
+        let source = "\(list)\n\n```\n\(code)\n```"
+        var projection = OCRMarkdown()
+        let page = try projection.project(OCRResult(text: "", markdown: source))
+        #expect(page.text.contains(list))
+        #expect(page.text.contains("```\n\(code)\n```"))
+
+        let result = ConverterResult(sections: [.init(markdown: page.text)])
+        let html = try DocumentRenderer.render(result, to: .html)
+        #expect(html.contains("<ol start=\"42\">"))
+        #expect(html.contains("<li value=\"87\">Jumped</li>"))
+        #expect(html.contains("<pre><code>\(code)</code></pre>"))
+        #expect(try DocumentRenderer.render(result, to: .plaintext).contains(list))
+    }
+
     @Test func imageUsesInjectedOCRService() async throws {
         let png = Self.pngData(Self.makeTextImage("Source bitmap text"))
         let registry = DocumentConverterRegistry().registering(ImageOCRConverter(ocr: StubOCR()))
