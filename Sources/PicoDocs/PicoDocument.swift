@@ -6,7 +6,10 @@
 //
 
 import Foundation
+import Observation
+#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
+#endif
 
 /// A class representing a document in the PicoDocs system.
 /// This class manages the document's content, metadata, and relationships with other documents.

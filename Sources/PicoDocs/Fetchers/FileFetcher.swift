@@ -6,7 +6,9 @@
 //
 
 import Foundation
+#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
+#endif
 
 open class FileFetcher: FetcherProtocol {
     
@@ -18,24 +20,23 @@ open class FileFetcher: FetcherProtocol {
     
     public func fetch(progressHandler: ((Progress) -> Void)? = nil) async throws -> (Data?, UTType?, [URL]?) {
         
-        let fileManager = FileManager.default
-        
-        // Check if file needs to be downloaded from the cloud first
+        #if canImport(Darwin)
+        // Check if file needs to be downloaded from the cloud first.
         if try await self.url.isStoredOniCloud {
             try await downloadFromCloud(progressHandler: progressHandler)
         }
-        
+        #endif
+
         if self.url.isDirectory {
             
-            // url is a directory
-            
+            #if canImport(Darwin)
+            let keys: [URLResourceKey] = [.isUbiquitousItemKey, .nameKey, .fileSizeKey]
+            #else
+            let keys: [URLResourceKey] = [.nameKey, .fileSizeKey]
+            #endif
             let files = try FileManager.default.contentsOfDirectory(
                 at: url,
-                includingPropertiesForKeys: [
-                    .isUbiquitousItemKey,
-                    .nameKey,
-                    .fileSizeKey
-                ],
+                includingPropertiesForKeys: keys,
                 options: [
                     .skipsHiddenFiles,
                 ]
@@ -48,6 +49,7 @@ open class FileFetcher: FetcherProtocol {
             // url is a file
             
             let data = try Data(contentsOf: self.url)
+            #if canImport(UniformTypeIdentifiers)
             // Resolve the type from the file system's resource values first; this
             // handles extensionless files and custom system-registered types more
             // robustly. Fall back to the path extension. (The previous code passed
@@ -55,10 +57,14 @@ open class FileFetcher: FetcherProtocol {
             // expects a bare extension like "docx", so it almost always returned nil.)
             let utType = (try? self.url.resourceValues(forKeys: [.contentTypeKey]))?.contentType
                 ?? UTType(filenameExtension: self.url.pathExtension)
+            #else
+            let utType: UTType? = nil
+            #endif
             return (data, utType, nil)
         }
     }
     
+    #if canImport(Darwin)
     private func downloadFromCloud(progressHandler: ((Progress) -> Void)?) async throws {
         let fileManager = FileManager.default
         try fileManager.startDownloadingUbiquitousItem(at: self.url)
@@ -94,4 +100,5 @@ open class FileFetcher: FetcherProtocol {
             query.start()
         }
     }
+    #endif
 }

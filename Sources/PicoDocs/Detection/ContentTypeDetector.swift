@@ -25,7 +25,9 @@ import Foundation
 #if canImport(FoundationXML)
 import FoundationXML
 #endif
+#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
+#endif
 import ZIPFoundation
 
 public enum ContentTypeDetector {
