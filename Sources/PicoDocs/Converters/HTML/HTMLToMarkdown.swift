@@ -83,10 +83,10 @@ enum HTMLToMarkdown {
     private static func consumeListBoundaries(_ markdown: String, flattenInline: Bool = false) -> String {
         MarkdownTableCell.mapCodeSpans(markdown, code: { $0 }, math: { span in
             guard flattenInline, span.contains(where: \.isNewline) else { return span }
-            // Flatten display TeX in inline contexts without changing its
-            // internal spaces. Only display spans can contain newlines.
-            let tex = span.dropFirst(2).dropLast(2).trimmingCharacters(in: .whitespacesAndNewlines)
-            return "$$" + tex.components(separatedBy: .newlines).joined(separator: " ") + "$$"
+            // Only display spans can contain newlines. Remove TeX comments
+            // before unfolding so their scope stays on the original line.
+            let tex = unfoldInlineTeX(String(span.dropFirst(2).dropLast(2)))
+            return tex.isEmpty ? "" : "$$" + tex + "$$"
         }, plain: { plain in
             let text = plain.replacingOccurrences(of: MarkdownLiteral.listRestartBoundary, with: "")
             return flattenInline ? collapseWhitespace(text) : text
@@ -209,7 +209,7 @@ enum HTMLToMarkdown {
                 return value == "block" || value == "true"
             }
             let delimiter = display ? "$$" : "$"
-            let text = content.isTeX && !display ? unfoldInlineTeX(content.text) : content.text
+            let text = content.isTeX && (!display || inTableCell) ? unfoldInlineTeX(content.text) : content.text
             guard !text.isEmpty else { return }
             let formula = content.isTeX
                 ? delimiter + text + delimiter

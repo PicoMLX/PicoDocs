@@ -106,6 +106,7 @@ enum MarkdownTableCell {
         guard canContainMath || scalars.contains("`") else { return plain(text) }
         var index = scalars.startIndex, plainStart = index
         var destinationEnd = index
+        var nestedMathEnd = index
         var labelDepth = 0
         var lookahead = InlineLookahead(scalars: scalars, escapedTablePipes: escapedTablePipes, metrics: scanMetrics)
         var output = ""
@@ -138,7 +139,10 @@ enum MarkdownTableCell {
                 if index < scalars.endIndex { index = scalars.index(after: index) }
                 continue
             }
-            if canContainMath, let math, scalars[index] == "$", index >= destinationEnd {
+            if canContainMath, scalars[index] == "{", let end = lookahead.afterVisitedGroup(at: index) {
+                nestedMathEnd = max(nestedMathEnd, end)
+            }
+            if let math, canContainMath, scalars[index] == "$", index >= destinationEnd, index >= nestedMathEnd {
                 let opener = index
                 repeat { index = scalars.index(after: index) } while index < scalars.endIndex && scalars[index] == "$"
                 let width = scalars.distance(from: opener, to: index)
@@ -184,9 +188,7 @@ enum MarkdownTableCell {
         var index = contentStart
         var bracketDepth = 0
         var destinationEnd = contentStart
-        var groupDepth = 0
-        var commandGroup: Int?
-        var openQuoteGroup = false
+        var argumentEnd = contentStart
         while index < scalars.endIndex {
             lookahead.metrics?.mathScalars += 1
             let scalar = scalars[index]
@@ -200,23 +202,12 @@ enum MarkdownTableCell {
                 index = scalars.index(after: next)
                 continue
             }
-            if scalar == "`" {
-                // A backtick in a TeX command argument can be a quote. Keep
-                // normal code precedence outside a balanced argument.
-                guard commandGroup != nil else { return nil }
-                openQuoteGroup = true
-            } else if scalar == "{" {
-                groupDepth += 1
-                if commandGroup == nil, followsTeXControlWord(index, from: contentStart, in: scalars) {
-                    commandGroup = groupDepth
-                }
-            } else if scalar == "}", groupDepth > 0 {
-                if commandGroup == groupDepth {
-                    commandGroup = nil
-                    openQuoteGroup = false
-                }
-                groupDepth -= 1
+            if scalar == "{", index >= argumentEnd, let end = lookahead.consumeTeXGroup(at: index, allowsNewlines: display) {
+                argumentEnd = end
+                // Inside a link label, honor its actual closing bracket.
+                if !enclosingLabel { index = end; continue }
             }
+            if scalar == "`", index >= argumentEnd { return nil }
             if index >= destinationEnd {
                 if scalar == "[" { bracketDepth += 1 }
                 if scalar == "]" {
@@ -228,13 +219,13 @@ enum MarkdownTableCell {
                     }
                 }
             }
-            guard scalar == "$" else { index = next; continue }
+            guard scalar == "$", index >= argumentEnd else { index = next; continue }
             let close = index
             repeat { index = scalars.index(after: index) } while index < scalars.endIndex && scalars[index] == "$"
             guard scalars.distance(from: close, to: index) == width else { continue }
             // Brackets opened inside the equation are literal. Only reject a
             // would-be math closer buried in a possible link destination.
-            guard close >= destinationEnd, !openQuoteGroup else { return nil }
+            guard close >= destinationEnd else { return nil }
             // Stop at the next matching run even when it opens another span.
             // This avoids searching through repeated malformed spans and prices.
             let beforeClose = scalars[scalars.index(before: close)]
@@ -329,6 +320,11 @@ enum MarkdownTableCell {
     }
 
     struct InlineLookahead {
+        private struct TeXGroup {
+            let end: String.Index
+            let multiline: Bool
+        }
+
         private struct Checkpoint {
             var doubleQuote: String.Index?
             var singleQuote: String.Index?
@@ -350,6 +346,9 @@ enum MarkdownTableCell {
         private var checkpoints: [String.Index: Checkpoint]?
         private var verbatimClosers: [String.Index: String.Index]?
         private var visitedVerbatim: [String.Index: String.Index] = [:]
+        private var texGroups: [String.Index: TeXGroup]?
+        private var visitedGroups: [String.Index: String.Index] = [:]
+        private(set) var furthestVisitedGroupEnd: String.Index?
 
         init(scalars: String.UnicodeScalarView, escapedTablePipes: Bool = false, metrics: ScanMetrics? = nil) {
             self.scalars = scalars
@@ -359,21 +358,78 @@ enum MarkdownTableCell {
 
         mutating func consumeVerbatim(at command: String.Index) -> String.Index? {
             if let end = visitedVerbatim[command] { return end }
+            guard let end = verbatimEnd(at: command) else { return nil }
+            visitedVerbatim[command] = end
+            return end
+        }
+
+        private mutating func verbatimEnd(at command: String.Index) -> String.Index? {
             guard let delimiter = TeXVerbatim.openingDelimiter(at: command, in: scalars,
                                                                escapedTablePipes: escapedTablePipes) else { return nil }
             if verbatimClosers == nil {
                 verbatimClosers = TeXVerbatim.closingDelimiters(in: scalars, escapedTablePipes: escapedTablePipes)
             }
             guard let close = verbatimClosers?[delimiter] else { return nil }
-            let end = scalars.index(after: close)
-            visitedVerbatim[command] = end
-            return end
+            return scalars.index(after: close)
         }
 
         /// A failed equation must not restart at dollars in verbatim tokens
         /// it already recognized, then traverse their suffix for each one.
         func afterVisitedVerbatim(at command: String.Index) -> String.Index? {
             visitedVerbatim[command]
+        }
+
+        mutating func consumeTeXGroup(at open: String.Index, allowsNewlines: Bool) -> String.Index? {
+            if texGroups == nil {
+                guard MarkdownTableCell.followsTeXControlWord(open, from: scalars.startIndex, in: scalars) else { return nil }
+                texGroups = makeTeXGroups()
+            }
+            guard let group = texGroups?[open], allowsNewlines || !group.multiline else { return nil }
+            visitedGroups[open] = group.end
+            furthestVisitedGroupEnd = max(furthestVisitedGroupEnd ?? group.end, group.end)
+            return group.end
+        }
+
+        /// After a failed math candidate, suppress only nested math openers.
+        /// The outer walker still recognizes ordinary code and links here.
+        func afterVisitedGroup(at open: String.Index) -> String.Index? {
+            visitedGroups[open]
+        }
+
+        /// Pair command arguments once. An unmatched brace cannot cause every
+        /// apparent dollar opener to rescan the rest of the document.
+        private mutating func makeTeXGroups() -> [String.Index: TeXGroup] {
+            var groups: [String.Index: TeXGroup] = [:]
+            var commandOpens: [(index: String.Index, depth: Int, line: Int)] = []
+            var index = scalars.startIndex, depth = 0, line = 0
+            while index < scalars.endIndex {
+                metrics?.mathScalars += 1
+                let scalar = scalars[index]
+                let next = scalars.index(after: index)
+                switch scalar {
+                case "\\":
+                    if let end = verbatimEnd(at: index) { index = end; continue }
+                    if next < scalars.endIndex, "\\{}".unicodeScalars.contains(scalars[next]) {
+                        index = scalars.index(after: next)
+                        continue
+                    }
+                case "{":
+                    depth += 1
+                    if MarkdownTableCell.followsTeXControlWord(index, from: scalars.startIndex, in: scalars) {
+                        commandOpens.append((index, depth, line))
+                    }
+                case "}" where depth > 0:
+                    if let open = commandOpens.last, open.depth == depth {
+                        groups[open.index] = TeXGroup(end: next, multiline: open.line != line)
+                        commandOpens.removeLast()
+                    }
+                    depth -= 1
+                default:
+                    if CharacterSet.newlines.contains(scalar) { line += 1 }
+                }
+                index = next
+            }
+            return groups
         }
 
         /// Every title lookup crosses at most one sparse checkpoint interval,

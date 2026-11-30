@@ -322,6 +322,73 @@ struct HTMLConversionTests {
         #expect(MarkdownInlineParser.parse(source) == [.code(source)])
     }
 
+    @Test("Nested text-mode math preserves the outer equation", arguments: [true, false])
+    func nestedTextModeMath(_ enhanceReadability: Bool) async throws {
+        let tex = #"\text{cost \} $5$ and \textbf{\verb|}| bonus $2$}}+\{x\}"#
+        let formula = "$\(tex)$"
+        let source = """
+        <article>
+        <p>This paragraph gives the reader enough ordinary article text to distinguish the body of the page and keep the equation with its surrounding content during readability extraction.</p>
+        <p>Estimate <math alttext="\(tex)"><mi>visible estimate</mi></math> before checkout.</p>
+        </article>
+        """
+        let result = try await PicoDocsEngine.convert(
+            data: Data(source.utf8), filename: "nested-tex.html", enhanceReadability: enhanceReadability
+        )
+        #expect(result.markdown().contains(formula))
+        for type in [ExportFileType.html, .plaintext] {
+            #expect(try DocumentRenderer.render(result, to: type).contains(formula))
+        }
+        for (format, path) in [(ExportableFileType.docx, "word/document.xml"), (.pptx, "ppt/slides/slide1.xml")] {
+            let data = try PicoDocsEngine.write(result, to: format)
+            let bytes = try ZIPEntryReader.read(Archive(data: data, accessMode: .read, pathEncoding: nil), path: path)
+            #expect(String(decoding: try #require(bytes), as: UTF8.self).contains(formula))
+        }
+    }
+
+    @Test("Rejected outer equations keep Markdown links and code with bounded math scans")
+    func rejectedNestedMathSearchesStayBounded() {
+        let argument = #"\text{[Read](https://docs.example) `code` $5$}"#
+        let repetitions = 2_048
+        let source = "$x" + String(repeating: argument, count: repetitions) + "$1\n\n$a{b$ and $z$"
+        let metrics = MarkdownTableCell.ScanMetrics()
+        let output = MarkdownTableCell.mapCodeSpans(
+            source, keepDelimiters: false, code: { "<code>\($0)</code>" },
+            math: { "<math>\($0)</math>" }, scanMetrics: metrics, plain: { $0 }
+        )
+        #expect(output.components(separatedBy: "<code>code</code>").count - 1 == repetitions)
+        #expect(output.components(separatedBy: "<math>").count - 1 == 2)
+        let inline = MarkdownInlineParser.parse(source)
+        #expect(inline.contains(.link(label: [.text("Read")], destination: "https://docs.example")))
+        #expect(inline.contains(.code("$a{b$")))
+        #expect(inline.last == .code("$z$"))
+        #expect(metrics.mathScalars < source.unicodeScalars.count * 3)
+    }
+
+    @Test("Table display equations unfold after TeX comment removal")
+    func displayTableMathDropsComments() async throws {
+        let source = #"""
+        <table><tr><th>Formula</th><th>Unit</th></tr>
+        <tr><td><math display="block"><semantics><mi>x</mi><annotation encoding="application/x-tex">
+        x\%+\verb|%$|% discard this comment and its fake $$
+            +\{y\}
+        </annotation></semantics></math></td><td>kg</td></tr></table>
+        """#
+        let result = try await PicoDocsEngine.convert(
+            data: Data(source.utf8), filename: "table-equation.html", enhanceReadability: false
+        )
+        let formula = #"$$x\%+\verb|%$| +\{y\}$$"#
+        #expect(result.markdown().contains(#"| $$x\%+\verb\|%$\| +\{y\}$$ | kg |"#))
+        for type in [ExportFileType.html, .plaintext] {
+            let output = try DocumentRenderer.render(result, to: type)
+            #expect(output.contains(formula))
+            #expect(!output.contains("discard this comment"))
+        }
+        let data = try PicoDocsEngine.write(result, to: .docx)
+        let bytes = try ZIPEntryReader.read(Archive(data: data, accessMode: .read, pathEncoding: nil), path: "word/document.xml")
+        #expect(String(decoding: try #require(bytes), as: UTF8.self).contains(formula))
+    }
+
     @Test("Rejected math candidates do not rescan literal dollars in verbatim tokens")
     func rejectedVerbatimMathSearchesStayBounded() {
         let tokens = String(repeating: #"\verb|a$b|"#, count: 2_048)
@@ -374,6 +441,16 @@ struct HTMLConversionTests {
         let scan = MarkdownTableCell.mapCodeSpans(linkWithMath, code: { $0 }, math: { "<math>\($0)</math>" }, plain: { $0 })
         #expect(scan == "[Expected <math>\(equation)</math>](\(url))")
         #expect(MarkdownInlineParser.parse(linkWithMath) == [.link(label: [.text("Expected "), .code(equation)], destination: url)])
+
+        let nestedEquation = #"$\text{cost $5$}+\{x\}$"#
+        #expect(MarkdownInlineParser.parse("[\(nestedEquation)](\(url))") == [.link(label: [.code(nestedEquation)], destination: url)])
+
+        let partialArgument = #"[$\text{inside](https://docs.example) outside}+\{x\}$"#
+        let partialScan = MarkdownTableCell.mapCodeSpans(partialArgument, code: { $0 }, math: { "<math>\($0)</math>" }, plain: { $0 })
+        #expect(partialScan == partialArgument)
+        #expect(MarkdownInlineParser.parse(partialArgument).contains(
+            .link(label: [.text(#"$\text{inside"#)], destination: "https://docs.example")
+        ))
 
         for prose in ["Cost $25 or [Rates](\(url))", "[Cost $25](\(url))"] {
             let source = "\(prose) and $x$"

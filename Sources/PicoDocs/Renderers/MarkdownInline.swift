@@ -178,6 +178,7 @@ enum MarkdownInlineParser {
         var destinationEnd = 0
         let scalars = text.unicodeScalars
         var lookahead = MarkdownTableCell.InlineLookahead(scalars: scalars)
+        var nestedMathEnd = scalars.startIndex
         scan = 0
         while scan < chars.count {
             if chars[scan] == "\\" {
@@ -189,7 +190,10 @@ enum MarkdownInlineParser {
                 if scan + 1 < chars.count, punctuation.contains(chars[scan + 1]) { scan += 2; continue }
             }
             if chars[scan] == "`", let (close, length) = nextTicks[scan] { scan = close + length; continue }
-            if chars[scan] == "$", scan >= destinationEnd {
+            if chars[scan] == "{", let end = lookahead.afterVisitedGroup(at: chars.stringIndex(scan)) {
+                nestedMathEnd = max(nestedMathEnd, end)
+            }
+            if chars[scan] == "$", scan >= destinationEnd, chars.stringIndex(scan) >= nestedMathEnd {
                 let opener = scan
                 repeat { scan += 1 } while scan < chars.endIndex && chars[scan] == "$"
                 let width = scan - opener

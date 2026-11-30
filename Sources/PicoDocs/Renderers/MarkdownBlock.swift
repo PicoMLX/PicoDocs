@@ -198,6 +198,7 @@ enum MarkdownBlockParser {
             }
             var start = currentLineStart
             while scalars[start] == " " || scalars[start] == "\t" { start = scalars.index(after: start) }
+            if let end = lookahead.furthestVisitedGroupEnd, start < end { return nil }
             let contentStart = scalars.index(start, offsetBy: 2)
             guard contentStart < scalars.endIndex, scalars[contentStart] != "$",
                   var tail = MarkdownTableCell.mathSpanEnd(
