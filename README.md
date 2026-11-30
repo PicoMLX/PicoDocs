@@ -11,7 +11,7 @@ Designed for chat clients and LLM server applications that utilize Retrieval-Aug
 PicoDocs supports and processes a variety of document formats:
 - **File Types**: PDF, ePub, DOCX, XLSX, PPTX, HTML, Markdown, Pages, Keynote, and more.
 - **Text Output**: Render Markdown, HTML, XML, CSV, or plain text. The structured `ConverterResult` is also `Codable`.
-- **In-place Editing**: Preserve formatting when changing supported DOCX text, Pages body text, Excel cells, PowerPoint text runs, and Keynote slide labels.
+- **In-place Editing**: Preserve formatting when changing supported DOCX and Pages text, Excel and Numbers cells, PowerPoint text runs, Keynote slide labels, and EPUB chapter text.
 - **Content Cleanup**: Utilizes Readability to clean HTML content, enhancing focus on the main content similar to Safari's Reader View.
 - **OCR**: On-device text recognition (Apple Vision) for standalone images and scanned / image-only PDF pages — no model bundle or cloud service. Enabled by default; toggle with `enableOCR`. An [optional MLX package](Extras/PicoDocsMLXOCR/README.md) is available for Apple silicon Macs.
 - **Unicode Sanitization** *(opt-in)*: On request (`sanitizeUnicode: true`), cleans extracted text for LLM/RAG use — canonical (NFC) normalization, removal of invisible/control characters (zero-width, bidi, soft hyphen, BOM), and folding of Unicode whitespace/line separators to ASCII — while preserving visible typography (and ZWJ/ZWNJ joiners). Off by default while it post-processes generated Markdown; per-converter integration is planned.
@@ -38,22 +38,22 @@ Imports produce ordered sections with source information, such as chapters for E
 | PPTX | Slides, tables, images, and speaker notes | Yes | Literal runs in slide titles and text shapes |
 | Pages (iWork ’13+) | Yes | — | Limited main-body text replacements |
 | Keynote (iWork ’13+) | Yes | — | Limited slide label replacements |
-| Numbers (iWork ’13+) | Sheets and tables | Supported native cells | — |
+| Numbers (iWork ’13+) | Sheets and tables | — | Supported native cells |
 | RTF | Yes | With AppKit or UIKit | — |
 | PDF | With PDFKit. Scanned pages use Vision where available | — | — |
 | Images | Text recognition with Vision | — | — |
-| EPUB | Yes | Chapter text | — |
+| EPUB | Yes | — | Chapter text |
 | HTML/XHTML, CSV, Markdown, plain text | Yes | — | — |
 
-The package requires Swift 6.0 and declares macOS 14, iOS 17, tvOS 17, and visionOS 2 as its minimum deployment targets. Platform frameworks determine which converters and writers are available.
+The package requires Swift 6.0 and declares macOS 14, iOS 17, tvOS 17, and visionOS 2 as its minimum deployment targets. CI also builds and tests the package on Ubuntu with Swift 6.3. Platform frameworks determine which converters and writers are available.
 
 ## Installation
 
-Add PicoDocs 0.2.0 to your Swift package dependencies:
+Add PicoDocs 0.3.0 to your Swift package dependencies:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/PicoMLX/PicoDocs.git", .upToNextMinor(from: "0.2.0"))
+    .package(url: "https://github.com/PicoMLX/PicoDocs.git", .upToNextMinor(from: "0.3.0"))
 ]
 ```
 
