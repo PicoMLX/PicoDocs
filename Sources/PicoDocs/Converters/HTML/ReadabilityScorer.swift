@@ -86,6 +86,10 @@ enum ReadabilityScorer {
         element.tagName().lowercased() == "article" || attr(element, "role").lowercased() == "article"
     }
 
+    private static func isDeclaredArticleBody(_ element: Element) -> Bool {
+        attr(element, "itemprop").split(whereSeparator: \.isWhitespace).contains("articleBody")
+    }
+
     private static func selectedArticle(in root: Element) -> Element? {
         var ancestor: Element? = root
         var insideNamedArticle = false
@@ -267,7 +271,7 @@ enum ReadabilityScorer {
         }
         guard let topCandidate = bestCandidate else { return nil }
 
-        let article = assembleArticle(
+        let article = editorialCollection(containing: topCandidate) ?? assembleArticle(
             topCandidate, topScore: topScore, scores: scores,
             minSiblingTextLength: heuristics.contains(.filterShortSiblings) ? 25 : 1
         )
@@ -347,12 +351,15 @@ enum ReadabilityScorer {
                     continue
                 }
                 // MathJax adds CtxtMenu classes to the equation itself.
+                // A widget may use an article's entire body as its mount point.
+                // Keep the explicitly declared body while still pruning its children.
                 if heuristics.contains(.filterUnlikelyNodes), !equationTags.contains(tag) {
                     let signature = (attr(child, "class") + " " + attr(child, "id") + " " + attr(child, "role"))
                         .lowercased()
                     if !signature.isEmpty,
                        unlikely.contains(where: { signature.contains($0) }),
-                       !maybe.contains(where: { signature.contains($0) }) {
+                       !maybe.contains(where: { signature.contains($0) }),
+                       !isDeclaredArticleBody(child) {
                         try? child.remove()
                         continue
                     }
@@ -438,6 +445,53 @@ enum ReadabilityScorer {
     }
 
     // MARK: - Sibling aggregation
+
+    /// A short article preview in a multi-section index belongs with its
+    /// topical peers. Keep the collection within the main landmark instead
+    /// of broadening a retry to the page wrapper and unrelated feeds.
+    private static func editorialCollection(containing candidate: Element) -> Element? {
+        let trail = [candidate] + ancestorChain(candidate, max: 16)
+        guard let cardIndex = trail.firstIndex(where: isSemanticArticle),
+              let item = trail[cardIndex].parent(), item.tagName() == "li",
+              let list = item.parent(), list.tagName() == "ul" || list.tagName() == "ol",
+              text(candidate).count < retryBelowTextLength else { return nil }
+
+        let containers = trail.dropFirst(cardIndex + 1)
+        guard !containers.contains(where: { isSemanticArticle($0) || isDeclaredArticleBody($0) }),
+              let section = containers.first(where: { $0.tagName() == "section" }),
+              let group = section.parent(),
+              let groupIndex = trail.firstIndex(where: { $0 === group }),
+              trail.dropFirst(groupIndex + 1).contains(where: { $0.tagName() == "main" || attr($0, "role") == "main" }) else {
+            return nil
+        }
+
+        let sections = group.children().array().filter { child in
+            child.tagName() == "section" && ((try? child.select("ul > li > article, ol > li > article").size()) ?? 0) >= 2
+        }
+        guard sections.count >= 2, sections.contains(where: { $0 === section }) else { return nil }
+        for child in group.children().array() where isSkippableAdSlot(child) {
+            try? child.remove()
+        }
+        return group
+    }
+
+    /// An empty ad mount, its skip link, and the local target after the mount
+    /// identify an interstitial even when its wrapper has no meaningful class.
+    private static func isSkippableAdSlot(_ element: Element) -> Bool {
+        guard element.tagName() == "div" else { return false }
+        let children = element.children().array()
+        guard let mount = children.firstIndex(where: { $0.hasClass("ad") && text($0).isEmpty }) else {
+            return false
+        }
+        let targets = Set(children.dropFirst(mount + 1).compactMap { child -> String? in
+            let id = attr(child, "id")
+            return !id.isEmpty && text(child).isEmpty ? "#" + id : nil
+        })
+        let hasSkipLink = children.prefix(upTo: mount).contains {
+            $0.tagName() == "a" && targets.contains(attr($0, "href"))
+        }
+        return hasSkipLink && text(element).count < minArticleTextLength && !hasMediaOrMath(element)
+    }
 
     /// Table-structure tags whose Markdown only renders correctly from the
     /// enclosing `<table>` (HTMLToMarkdown only has a `table` handler).
