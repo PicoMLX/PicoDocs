@@ -215,13 +215,67 @@ struct OCRTests {
         #expect(try DocumentRenderer.render(result, to: .plaintext).contains(list))
     }
 
-    @Test func structuredOCRPreservesInlineCodeWhitespace() throws {
-        let code = #"print("a  b")"#
+    @Test(arguments: [
+        (#"`print("a  b")`"#, #"print("a  b")"#),
+        ("`  x  `", " x "),
+        ("`   `", "   "),
+        ("` x`", " x"),
+        ("`x `", "x "),
+        ("`` `x` ``", "`x`"),
+    ])
+    func structuredOCRPreservesInlineCodeWhitespace(_ span: String, literal: String) throws {
         var projection = OCRMarkdown()
-        let page = try projection.project(OCRResult(text: "", markdown: "Run `\(code)`."))
-        #expect(page.text.contains(code))
+        let page = try projection.project(OCRResult(text: "", markdown: "Run \(span)."))
+        #expect(page.text == "Run \(span).")
         let result = ConverterResult(sections: [.init(markdown: page.text)])
-        #expect(try DocumentRenderer.render(result, to: .plaintext).contains(code))
+        #expect(try DocumentRenderer.render(result, to: .plaintext) == "Run \(literal).")
+        let escaped = try DocumentRenderer.boundedEscapeHTML(literal, maximumBytes: 1024)
+        #expect(try DocumentRenderer.render(result, to: .html).contains("<code>\(escaped)</code>"))
+    }
+
+    @Test func structuredOCRPreservesGeneratedFootnotesAndSafeFormatting() throws {
+        let source = #"""
+        Revenue[^note] and costs[^note]. [Ordinary jump](#fn-note). Literal \[^note\] and `[^note]`.
+        <sup class="footnote-ref"><a href="#fn-note">Impostor</a></sup>
+
+        [^note]: **Excludes** *tax*. [Reference](https://docs.example/tax) and [Unsafe](javascript&#58;invalid).
+            <script>removeNoteTracking()</script> ![Banner](https://media.example/banner.png) See detail[^detail].
+        [^detail]: Read `10  20` units.
+        """#
+        var projection = OCRMarkdown()
+        let page = try projection.project(OCRResult(text: "", markdown: source))
+        #expect(page.text.contains("Revenue[^note] and costs[^note]."))
+        #expect(page.text.contains("[Ordinary jump](#fn-note)"))
+        #expect(page.text.contains(#"\[^note\] and `[^note]`"#))
+        #expect(page.text.components(separatedBy: "[^note]:").count == 2)
+        #expect(page.text.contains("[^note]: **Excludes** *tax*."))
+        #expect(page.text.contains("See detail[^detail]."))
+        #expect(page.text.contains("[^detail]: Read `10  20` units."))
+
+        let result = ConverterResult(sections: [.init(markdown: page.text)])
+        let html = try DocumentRenderer.render(result, to: .html)
+        #expect(html.components(separatedBy: ##"<sup class="footnote-ref"><a href="#fn-note">1</a></sup>"##).count == 3)
+        #expect(html.components(separatedBy: #"id="fn-note""#).count == 2)
+        #expect(html.contains(##"<a href="#fn-note">Ordinary jump</a>"##))
+        #expect(html.contains("Impostor"))
+        #expect(html.contains(#"<li id="fn-note"><strong>Excludes</strong> <em>tax</em>."#))
+        #expect(html.contains(#"<a href="https://docs.example/tax">Reference</a> and Unsafe."#))
+        #expect(html.contains(#"<li id="fn-detail">Read <code>10  20</code> units.</li>"#))
+        for removed in ["javascript", "<img", "media.example", "removeNoteTracking", "<script"] {
+            #expect(!page.text.contains(removed))
+            #expect(!html.contains(removed))
+        }
+    }
+
+    @Test(arguments: [#"a\]b"#, #"a"x"#, "tax&fees"])
+    func structuredOCRPreservesEscapedFootnoteLabels(_ label: String) throws {
+        let source = "Claim[^\(label)]\n\n[^\(label)]: The note."
+        let original = ConverterResult(sections: [.init(markdown: source)])
+        var projection = OCRMarkdown()
+        let page = try projection.project(OCRResult(text: "", markdown: source))
+        let projected = ConverterResult(sections: [.init(markdown: page.text)])
+        #expect(try DocumentRenderer.render(projected, to: .plaintext) == "Claim[1]\n\n[1] The note.")
+        #expect(try DocumentRenderer.render(projected, to: .html) == DocumentRenderer.render(original, to: .html))
     }
 
     @Test func structuredMultiPageTIFFRejectsExhaustedDocumentBudget() async throws {

@@ -28,7 +28,7 @@ struct OCRMarkdown {
             let href = try Parser.unescapeEntities(link.attr("href"), true)
             if !DocumentRenderer.isSafeURL(href, isImage: false) { _ = try link.removeAttr("href") }
         }
-        let markdown = HTMLToMarkdown.convert(element: body)
+        let markdown = HTMLToMarkdown.convert(element: body, preserveProjectedFootnotes: true)
         if !markdown.isEmpty { try outputBudget.append(markdown) }
         return (markdown, true)
     }

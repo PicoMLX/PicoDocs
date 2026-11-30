@@ -16,6 +16,14 @@ enum MarkdownLiteral {
         return String(repeating: "`", count: max(minimum, longest + 1))
     }
 
+    /// CommonMark removes one surrounding space from nonblank code spans.
+    static func inlineCode(_ text: String) -> String {
+        let fence = codeFence(text, minimum: 1, checkCancellation: {})
+        let paddedContent = text.hasPrefix(" ") && text.hasSuffix(" ") && text.contains { $0 != " " }
+        let padding = text.hasPrefix("`") || text.hasSuffix("`") || paddedContent ? " " : ""
+        return fence + padding + text + padding + fence
+    }
+
     static func escapePunctuation(_ text: String, characters: String) -> String {
         var output = ""
         for scalar in text.unicodeScalars {
