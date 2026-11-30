@@ -108,12 +108,14 @@ struct HTMLConversionTests {
     @Test("TeX syntax remains literal in text, HTML, and Office exports", arguments: [true, false])
     func mathTeXExports(_ enhanceReadability: Bool) async throws {
         let inline = #"$\{x\}$"#
+        let conditional = #"$\operatorname{E}[X](\{y\})$"#
         let display = #"$$\begin{matrix} a & b \\ c & d \end{matrix}$$"#
         let source = #"""
         <article>
         <p>A substantial lead paragraph identifies the article for Readability. It keeps enough surrounding prose to
         make the equation part of the selected article and verifies the relationship between inline and display math.</p>
         <p>Inline <math alttext="\{x\}"><mi>x</mi></math> before the matrix.</p>
+        <p>Conditional <math><semantics><mi>x</mi><annotation encoding="application/x-tex">\operatorname{E}[X](\{y\})</annotation></semantics></math>.</p>
         <math display="block"><semantics><mi>matrix</mi><annotation encoding="application/x-tex">\begin{matrix} a &amp; b \\ c &amp; d \end{matrix}</annotation></semantics></math>
         </article>
         """#
@@ -122,7 +124,7 @@ struct HTMLConversionTests {
         )
         let plaintext = try DocumentRenderer.render(result, to: .plaintext)
         let html = try DocumentRenderer.render(result, to: .html)
-        for formula in [inline, display] {
+        for formula in [inline, conditional, display] {
             #expect(result.markdown().contains(formula))
             #expect(plaintext.contains(formula))
             #expect(html.contains(formula.replacingOccurrences(of: "&", with: "&amp;")))
@@ -133,6 +135,7 @@ struct HTMLConversionTests {
             let bytes = try ZIPEntryReader.read(archive, path: path)
             let xml = String(decoding: try #require(bytes), as: UTF8.self)
             #expect(xml.contains(inline))
+            #expect(xml.contains(conditional))
             #expect(xml.contains(display.replacingOccurrences(of: "&", with: "&amp;")))
         }
     }
@@ -142,7 +145,7 @@ struct HTMLConversionTests {
         let display = #"""
         $$\begin{aligned}
           \{x\} &= 1 \\
-        |x| &= \{y\}
+        |x| &= \operatorname{E}[X](\{y\})
         \end{aligned}$$
         """#
         let source = """
@@ -256,6 +259,28 @@ struct HTMLConversionTests {
         for target in [destination + " \"Rates\"", "  " + destination, " <\(destination)> 'Rates'"] {
             let inlines = MarkdownInlineParser.parse("[Quotes](\(target)) and $x$")
             #expect(inlines.contains(.link(label: [.text("Quotes")], destination: destination)))
+            #expect(inlines.last == .code("$x$"))
+        }
+    }
+
+    @Test("Math honors surrounding link labels and destinations")
+    func mathKeepsSurroundingLinks() {
+        let equation = #"$\operatorname{E}[X](\{y\})$"#
+        let url = "https://quotes.example/$usd$"
+        let linkWithMath = "[Expected \(equation)](\(url))"
+        let scan = MarkdownTableCell.mapCodeSpans(linkWithMath, code: { $0 }, math: { "<math>\($0)</math>" }, plain: { $0 })
+        #expect(scan == "[Expected <math>\(equation)</math>](\(url))")
+        #expect(MarkdownInlineParser.parse(linkWithMath) == [.link(label: [.text("Expected "), .code(equation)], destination: url)])
+
+        for prose in ["Cost $25 or [Rates](\(url))", "[Cost $25](\(url))"] {
+            let source = "\(prose) and $x$"
+            let scan = MarkdownTableCell.mapCodeSpans(source, code: { $0 }, math: { "<math>\($0)</math>" }, plain: { $0 })
+            #expect(scan == "\(prose) and <math>$x$</math>")
+            let inlines = MarkdownInlineParser.parse(source)
+            #expect(inlines.contains { node in
+                guard case .link(_, let destination) = node else { return false }
+                return destination == url
+            })
             #expect(inlines.last == .code("$x$"))
         }
     }

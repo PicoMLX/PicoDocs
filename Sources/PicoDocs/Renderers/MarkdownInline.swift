@@ -176,6 +176,8 @@ enum MarkdownInlineParser {
         var deactivatedLinks: Set<Int> = []
         var mathEnds: [Int: Int] = [:]
         var destinationEnd = 0
+        let scalars = text.unicodeScalars
+        var titles = MarkdownTableCell.TitleIndex(scalars: scalars)
         scan = 0
         while scan < chars.count {
             if chars[scan] == "\\", scan + 1 < chars.count, punctuation.contains(chars[scan + 1]) { scan += 2; continue }
@@ -185,7 +187,9 @@ enum MarkdownInlineParser {
                 repeat { scan += 1 } while scan < chars.endIndex && chars[scan] == "$"
                 let width = scan - opener
                 let contentStart = chars.stringIndex(scan)
-                if width <= 2, let end = MarkdownTableCell.mathSpanEnd(contentStart: contentStart, width: width, in: text.unicodeScalars) {
+                if width <= 2, let end = MarkdownTableCell.mathSpanEnd(
+                    contentStart: contentStart, width: width, in: scalars, enclosingLabel: !labels.isEmpty, titles: &titles
+                ) {
                     scan += text.distance(from: contentStart, to: end)
                     mathEnds[opener] = scan
                 }

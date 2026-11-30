@@ -103,6 +103,7 @@ enum MarkdownTableCell {
         guard canContainMath || scalars.contains("`") else { return plain(text) }
         var index = scalars.startIndex, plainStart = index
         var destinationEnd = index
+        var labelDepth = 0
         var titles = TitleIndex(scalars: scalars, metrics: titleMetrics)
         var output = ""
         // Only the last run of each distinct length is needed to rule out
@@ -118,8 +119,12 @@ enum MarkdownTableCell {
             lastRun[length] = start
         }
         while index < scalars.endIndex {
-            if canContainMath, scalars[index] == "]", index >= destinationEnd {
-                destinationEnd = inlineDestinationEnd(after: index, in: scalars, titles: &titles) ?? index
+            if canContainMath, index >= destinationEnd {
+                if scalars[index] == "[" { labelDepth += 1 }
+                if scalars[index] == "]", labelDepth > 0 {
+                    labelDepth -= 1
+                    destinationEnd = inlineDestinationEnd(after: index, in: scalars, titles: &titles) ?? index
+                }
             }
             if scalars[index] == "\\" {
                 index = scalars.index(after: index)
@@ -130,7 +135,9 @@ enum MarkdownTableCell {
                 let opener = index
                 repeat { index = scalars.index(after: index) } while index < scalars.endIndex && scalars[index] == "$"
                 let width = scalars.distance(from: opener, to: index)
-                if width <= 2, let end = mathSpanEnd(contentStart: index, width: width, in: scalars) {
+                if width <= 2, let end = mathSpanEnd(
+                    contentStart: index, width: width, in: scalars, enclosingLabel: labelDepth > 0, titles: &titles
+                ) {
                     output += plain(String(text[plainStart..<opener])) + math(String(text[opener..<end]))
                     index = end
                     plainStart = index
@@ -160,25 +167,42 @@ enum MarkdownTableCell {
         return output + plain(String(text[plainStart...]))
     }
 
-    static func mathSpanEnd(contentStart: String.Index, width: Int, in scalars: String.UnicodeScalarView) -> String.Index? {
+    static func mathSpanEnd(
+        contentStart: String.Index, width: Int, in scalars: String.UnicodeScalarView, enclosingLabel: Bool, titles: inout TitleIndex
+    ) -> String.Index? {
         guard contentStart < scalars.endIndex else { return nil }
         let first = scalars[contentStart]
         let display = width == 2
         guard !first.properties.isWhitespace || (display && CharacterSet.newlines.contains(first)) else { return nil }
         var index = contentStart
+        var bracketDepth = 0
+        var destinationEnd = contentStart
         while index < scalars.endIndex {
             let scalar = scalars[index]
             let next = scalars.index(after: index)
             if scalar == "`" || (!display && CharacterSet.newlines.contains(scalar)) { return nil }
-            if scalar == "]", next < scalars.endIndex, scalars[next] == "(" { return nil }
-            if scalar == "\\", next < scalars.endIndex, "$\\\\`".unicodeScalars.contains(scalars[next]) {
+            if scalar == "\\", next < scalars.endIndex, "$\\[]`".unicodeScalars.contains(scalars[next]) {
                 index = scalars.index(after: next)
                 continue
+            }
+            if index >= destinationEnd {
+                if scalar == "[" { bracketDepth += 1 }
+                if scalar == "]" {
+                    if bracketDepth > 0 {
+                        bracketDepth -= 1
+                        destinationEnd = inlineDestinationEnd(after: index, in: scalars, titles: &titles) ?? index
+                    } else if enclosingLabel, next < scalars.endIndex, scalars[next] == "(" {
+                        return nil
+                    }
+                }
             }
             guard scalar == "$" else { index = next; continue }
             let close = index
             repeat { index = scalars.index(after: index) } while index < scalars.endIndex && scalars[index] == "$"
             guard scalars.distance(from: close, to: index) == width else { continue }
+            // Brackets opened inside the equation are literal. Only reject a
+            // would-be math closer buried in a possible link destination.
+            guard close >= destinationEnd else { return nil }
             // Stop at the next matching run even when it opens another span.
             // This avoids searching through repeated malformed spans and prices.
             let beforeClose = scalars[scalars.index(before: close)]
@@ -256,8 +280,8 @@ enum MarkdownTableCell {
     /// On the first title, index the nearest unescaped closers on each line
     /// at sparse checkpoints. Every lookup crosses at most one checkpoint
     /// interval, even if failed links share a closer or the same whitespace.
-    private struct TitleIndex {
-        struct Checkpoint {
+    struct TitleIndex {
+        private struct Checkpoint {
             var doubleQuote: String.Index?
             var singleQuote: String.Index?
             var parenthesis: String.Index?
@@ -276,7 +300,7 @@ enum MarkdownTableCell {
         let metrics: TitleScanMetrics?
         private var checkpoints: [String.Index: Checkpoint]?
 
-        init(scalars: String.UnicodeScalarView, metrics: TitleScanMetrics?) {
+        init(scalars: String.UnicodeScalarView, metrics: TitleScanMetrics? = nil) {
             self.scalars = scalars
             self.metrics = metrics
         }
