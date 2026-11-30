@@ -48,18 +48,32 @@ struct ReadabilityCorpusHarness {
         let source = try Data(contentsOf: page.appendingPathComponent("source.html"))
         let markdown = try await PicoDocsEngine.export(data: source, filename: "source.html", to: .markdown)
         let expectedHTML = try String(contentsOf: page.appendingPathComponent("expected.html"), encoding: .utf8)
-        // The reference is DOM text. Media retention needs fixture assertions
-        // because image alt text and URLs are attributes.
-        let expectedText = try SwiftSoup.parse(expectedHTML).text()
-        let expected = Words(expectedText)
-        let actual = Words(MarkdownInlineParser.unescape(markdown))
+        return try score(markdown: markdown, expectedHTML: expectedHTML, page: page.lastPathComponent)
+    }
+
+    @Test("Scoring keeps link labels and math text while excluding image metadata and destinations")
+    func scoresVisibleText() throws {
+        let markdown = #"[Read article](https://example.test/missing) $x\_y$ ![missing](https://example.test/missing.png)"#
+        let expectedHTML = #"<p>Read article $x_y$ missing <img alt="reference-only" src="/reference"></p>"#
+        let result = try Self.score(markdown: markdown, expectedHTML: expectedHTML, page: "example")
+        #expect(result.recall == 0.75)
+        #expect(result.precision == 1)
+    }
+
+    private static func score(markdown: String, expectedHTML: String, page: String) throws -> Score {
+        // Render the canonical Markdown so escapes and link labels become DOM
+        // text. SwiftSoup applies the same text extraction to both documents.
+        let result = ConverterResult(sections: [.init(markdown: markdown)])
+        let actualHTML = try DocumentRenderer.render(result, to: .html)
+        let expected = Words(try SwiftSoup.parse(expectedHTML).text())
+        let actual = Words(try SwiftSoup.parse(actualHTML).text())
         // Count each occurrence only once. Extra copies increase the output
         // denominator without helping recall.
         let matches = expected.counts.reduce(0) { sum, word in
             sum + min(word.value, actual.counts[word.key, default: 0])
         }
         return Score(
-            page: page.lastPathComponent,
+            page: page,
             recall: expected.total == 0 ? 1 : Double(matches) / Double(expected.total),
             precision: actual.total == 0 ? (expected.total == 0 ? 1 : 0) : Double(matches) / Double(actual.total)
         )
