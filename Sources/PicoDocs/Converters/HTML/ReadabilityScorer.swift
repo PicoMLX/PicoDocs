@@ -42,10 +42,12 @@ enum ReadabilityScorer {
     }
 
     private static let initialHeuristics: Heuristics = [.filterUnlikelyNodes, .classWeights, .filterShortSiblings]
+    // Retries relax broad pruning while keeping explicit comment containers
+    // out of the article regardless of the wrapper used for its main text.
     private static let retries: [Heuristics] = [
-        [.classWeights, .filterShortSiblings],
-        [.filterShortSiblings],
-        [],
+        [.filterCommentContainers, .classWeights, .filterShortSiblings],
+        [.filterCommentContainers, .filterShortSiblings],
+        [.filterCommentContainers],
     ]
 
     /// Each attempt reparses the original document because stripping and
@@ -61,13 +63,9 @@ enum ReadabilityScorer {
         var best = first
         for heuristics in retries {
             guard !Task.isCancelled, let document = try? SwiftSoup.parse(html, baseURI) else { break }
-            // An established article can gain omitted sections on a retry,
-            // but explicit comments should not earn it a higher length score.
-            let retryHeuristics = articleText == nil ? heuristics : heuristics.union(.filterCommentContainers)
-            guard let result = parseAttempt(document, heuristics: retryHeuristics) else { continue }
-            // Relaxing pruning can uncover more text in comments or related
-            // stories. Keep a strict selection that already contains an article
-            // unless the new selection retains its content.
+            guard let result = parseAttempt(document, heuristics: heuristics) else { continue }
+            // Keep a strict selection that already contains an article unless
+            // the new selection retains its content.
             if let articleText, !result.readable.textContent.contains(articleText) { continue }
             if result.readable.length >= retryBelowTextLength { return result }
             if result.readable.length > best.readable.length { best = result }
