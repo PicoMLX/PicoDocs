@@ -32,23 +32,28 @@ final class OOXMLSourceXML: NSObject, XMLParserDelegate {
     private typealias Visit = (Element, [Element], Bool) throws -> Void
     private let bytes: [UInt8]
     private let unsupported: Error
+    private let textElements: Set<String>
+    private let allowsHTMLDoctype: Bool
     private let visit: Visit
     private var cursor = 0
     private var elements: [Element] = []
     private var failure: Error?
 
     static func scan(
-        _ data: Data, unsupported: Error, visit: @escaping (Element, [Element], Bool) throws -> Void
+        _ data: Data, unsupported: Error, textElements: Set<String> = ["v", "t"],
+        allowsHTMLDoctype: Bool = false, visit: @escaping (Element, [Element], Bool) throws -> Void
     ) throws {
         try Task.checkCancellation()
-        guard PowerPointXML.lexicalPreflight(data, maximumAttributeBytes: data.count) else {
+        guard PowerPointXML.lexicalPreflight(data, maximumAttributeBytes: data.count,
+                                              allowsHTMLDoctype: allowsHTMLDoctype) else {
             try Task.checkCancellation()
             throw PicoDocsError.fileCorrupted
         }
         guard String(data: data, encoding: .utf8) != nil else {
             throw unsupported
         }
-        let delegate = OOXMLSourceXML(bytes: Array(data), unsupported: unsupported, visit: visit)
+        let delegate = OOXMLSourceXML(bytes: Array(data), unsupported: unsupported, textElements: textElements,
+                                       allowsHTMLDoctype: allowsHTMLDoctype, visit: visit)
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true
         parser.shouldResolveExternalEntities = false
@@ -59,9 +64,12 @@ final class OOXMLSourceXML: NSObject, XMLParserDelegate {
         guard valid, delegate.elements.isEmpty else { throw PicoDocsError.fileCorrupted }
     }
 
-    private init(bytes: [UInt8], unsupported: Error, visit: @escaping Visit) {
+    private init(bytes: [UInt8], unsupported: Error, textElements: Set<String>, allowsHTMLDoctype: Bool,
+                 visit: @escaping Visit) {
         self.bytes = bytes
         self.unsupported = unsupported
+        self.textElements = textElements
+        self.allowsHTMLDoctype = allowsHTMLDoctype
         self.visit = visit
     }
 
@@ -92,7 +100,7 @@ final class OOXMLSourceXML: NSObject, XMLParserDelegate {
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
-        guard let element = elements.last, element.name == "v" || element.name == "t" else { return }
+        guard let element = elements.last, textElements.contains(element.name) else { return }
         // Bound one editable text element, including escaped Office text.
         guard string.utf8.count <= 32_767 * 14 - element.text.utf8.count else {
             abort(parser, unsupported)
@@ -117,6 +125,8 @@ final class OOXMLSourceXML: NSObject, XMLParserDelegate {
                 try skip("-->", from: start + 4)
             } else if tail.starts(with: "<![CDATA[".utf8) {
                 try skip("]]>", from: start + 9)
+            } else if allowsHTMLDoctype, tail.starts(with: PowerPointXML.bareHTMLDoctype) {
+                cursor = start + PowerPointXML.bareHTMLDoctype.count
             } else if tail.starts(with: "<?".utf8) {
                 try skip("?>", from: start + 2)
                 if start + 5 < bytes.count, tail.starts(with: "<?xml".utf8), bytes[start + 5].isXMLSpace,
