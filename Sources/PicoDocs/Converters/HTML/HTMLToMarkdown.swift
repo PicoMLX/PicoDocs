@@ -126,9 +126,12 @@ enum HTMLToMarkdown {
             out += (href.isEmpty || text.isEmpty) ? text : "[\(text)](\(href))"
 
         case "img":
+            let source = imageSource(element)
+            guard !source.isEmpty else { return }
             let alt = escapeLiteral((try? element.attr("alt")) ?? "", blockSyntax: false)
-            let src = canonicalDestination(resolvedURL(element, attribute: "src"))
-            if !src.isEmpty { out += "![\(alt)](\(src))" }
+            let absolute = StringUtil.resolve(element.getBaseUri(), relUrl: source)
+            let src = canonicalDestination(absolute.isEmpty ? source : absolute)
+            out += "![\(alt)](\(src))"
 
         case "ul", "ol":
             let list = renderList(element, ordered: element.tagName().lowercased() == "ol", depth: depth)
@@ -211,6 +214,39 @@ enum HTMLToMarkdown {
             return absolute
         }
         return (try? element.attr(attribute)) ?? ""
+    }
+
+    /// Selects the image candidate for both the article scorer and the renderer.
+    static func imageSource(_ element: Element) -> String {
+        func attribute(_ name: String) -> String {
+            ((try? element.attr(name)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        let src = attribute("src")
+        guard src.isEmpty || isSmallRasterPlaceholder(src) else { return src }
+        for name in ["data-src", "data-original", "data-lazy-src"] {
+            let candidate = attribute(name)
+            if !candidate.isEmpty { return candidate }
+        }
+        for name in ["data-srcset", "srcset"] {
+            // The first URL ends at whitespace, with trailing commas removed.
+            // Commas within the URL are valid, including those in data URLs.
+            let token = attribute(name).drop { $0.isWhitespace || $0 == "," }.prefix { !$0.isWhitespace }
+            let candidate = String(token).trimmingCharacters(in: CharacterSet(charactersIn: ","))
+            if !candidate.isEmpty { return candidate }
+        }
+        return src
+    }
+
+    private static func isSmallRasterPlaceholder(_ source: String) -> Bool {
+        guard source.prefix(11).lowercased() == "data:image/", let separator = source.firstIndex(of: ",") else {
+            return false
+        }
+        let metadata = source[..<separator].lowercased()
+        // Use Readability's 100-byte heuristic for raster images. Small SVGs
+        // can be meaningful, and a raster source is kept if there is no fallback.
+        return metadata.hasSuffix(";base64") && !metadata.hasPrefix("data:image/svg+xml")
+            && source[source.index(after: separator)...].utf8.count < 133
     }
 
     private static func renderList(_ element: Element, ordered: Bool, depth: Int) -> String {

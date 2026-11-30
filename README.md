@@ -42,7 +42,8 @@ Imports produce ordered sections with source information, such as chapters for E
 | RTF | Yes | With AppKit or UIKit | — |
 | PDF | With PDFKit. Scanned pages use Vision where available | — | — |
 | Images | Text recognition with Vision | — | — |
-| EPUB, HTML/XHTML, CSV, Markdown, plain text | Yes | — | — |
+| EPUB | Yes | Chapter text | — |
+| HTML/XHTML, CSV, Markdown, plain text | Yes | — | — |
 
 The package requires Swift 6.0 and declares macOS 14, iOS 17, tvOS 17, and visionOS 2 as its minimum deployment targets. Platform frameworks determine which converters and writers are available.
 
@@ -167,6 +168,28 @@ let revised = try editor.applyEdits([
 The editor supports finite numeric literals and plain inline or shared text in UTF-8 Transitional and Strict OOXML parts. A replacement uses the same value type. Edits preserve cell-level formatting and formula expressions. A shared-text edit changes the chosen cell alone, using inline text for the replacement.
 
 Formula cells, rich text, protected sheets, merged ranges, signed workbooks, and other specialized storage require a different editing workflow. Automatic calculation workbooks request recalculation on open. For manual calculation workbooks, use the spreadsheet application's calculation command. Data-only readers will see the previous cached formula results until the workbook recalculates.
+
+### EPUB chapter text
+
+Use `EPUBTextEditor` to read primary XHTML spine items and select a text span within one chapter. Chapter identity includes its one-based spine position, manifest ID, and path. The position can include front matter such as a title page. Keep the returned span as the expected snapshot and pass a literal `TextEdit` within that span.
+
+```swift
+let editor = EPUBTextEditor()
+let chapters = try editor.chapters(in: book)
+if let chapter = chapters.first(where: { $0.spineNumber == 2 }) {
+    let spans = try editor.textSpans(in: chapter, of: book)
+    if let span = spans.first(where: { $0.text == "Record the blue marker before dusk." }) {
+        let result = try editor.applyEdits([
+            .init(span: span, textEdit: .init(find: "blue marker", replace: "amber marker")),
+        ], to: book)
+        try result.data.write(to: outputURL, options: .atomic)
+    }
+}
+```
+
+The editor supports conforming single-rendition EPUB 3 ZIP packages with UTF-8 OPF and XHTML, including XHTML with the simple HTML doctype. It edits literal leaf text in supported elements such as paragraphs, headings, and inline emphasis. Links and their labels, navigation, hidden or noneditable elements, scripted chapters, and text across markup boundaries are outside this editing API. ZIP64, other document types or entity declarations, and encrypted, rights-managed, or signed publications require a different workflow.
+
+Each batch admits up to 256 edits with one edit per span. A span holds up to 64 KiB of UTF-8 text. The expected snapshot and passage must both match. Use `replaceAll: true` to edit every literal match within the selected span. The result includes the match count for each edit. Edits preserve surrounding XHTML and the contents and order of other package entries, including the spine, navigation, stylesheets, images, and the first stored `mimetype` entry.
 
 ## Migration from 0.1.2
 

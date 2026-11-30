@@ -334,7 +334,7 @@ enum ReadabilityScorer {
             case "picture", "video", "audio":
                 return true
             case "img":
-                if !attr(current, "src").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+                if !HTMLToMarkdown.imageSource(current).isEmpty { return true }
             case "figure":
                 if current.children().array().contains(where: { $0.tagName() == "figcaption" && !text($0).isEmpty }) {
                     return true

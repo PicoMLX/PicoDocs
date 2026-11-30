@@ -5,7 +5,8 @@ import ZIPFoundation
 enum OOXMLPackageEditor {
     static func replacing(
         _ replacements: [String: Data], in archive: Archive, original: Data, maximumPackageBytes: Int,
-        unsupported: Error
+        unsupported: Error,
+        entryIdentity: (String) -> String = { PowerPointPackage.canonicalPartPath($0).lowercased() }
     ) throws -> Data {
         guard !replacements.isEmpty else { return original }
         let expectedEntries = try entryCount(in: original, unsupported: unsupported)
@@ -15,7 +16,7 @@ enum OOXMLPackageEditor {
         var written = 0
         for entry in archive {
             try Task.checkCancellation()
-            guard names.insert(PowerPointPackage.canonicalPartPath(entry.path).lowercased()).inserted,
+            guard names.insert(entryIdentity(entry.path)).inserted,
                   names.count <= expectedEntries else { throw PicoDocsError.fileCorrupted }
             let bytes: Data
             switch entry.type {
@@ -47,7 +48,7 @@ enum OOXMLPackageEditor {
 
     /// A malformed central directory can cause ZIPFoundation's iterator to
     /// stop early. Check the number of entries before publishing edited bytes.
-    private static func entryCount(in data: Data, unsupported: Error) throws -> Int {
+    static func entryCount(in data: Data, unsupported: Error) throws -> Int {
         let trailer = Array(data.suffix(22 + 65_535))
         guard trailer.count >= 22 else { throw PicoDocsError.fileCorrupted }
         func word(at index: Int) -> Int { Int(trailer[index]) | Int(trailer[index + 1]) << 8 }
