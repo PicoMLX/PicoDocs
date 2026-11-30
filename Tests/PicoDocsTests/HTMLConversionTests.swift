@@ -162,11 +162,12 @@ struct ReadabilityExtractionTests {
         let opening = "The city approved a new trail on Tuesday evening. Council members said the route will provide a safer path between the public library and the community gardens. Construction begins in the spring."
         let omitted = "The parks director described how the project will improve drainage, replace broken pavement, and add seating for people who use the trail. "
         let addition = String(repeating: omitted, count: 3)
+        let closing = "The public library will publish a map when construction starts."
         let comment = "An unrelated comment thread about a previous meeting. "
         let html = """
         <\(tag) class="article"><p>\(opening)</p>
         <section class="sidebar commentary"><p>\(addition)</p></section>
-        </\(tag)>
+        <p>\(closing)</p></\(tag)>
         <div id="comments"><p>\(String(repeating: comment, count: 12))</p></div>
         """
 
@@ -176,7 +177,28 @@ struct ReadabilityExtractionTests {
         #expect(!markdown.contains(comment.trimmingCharacters(in: .whitespaces)))
         let readability = await Readability(htmlString: html)
         let readable = try await readability.parse()
-        #expect(readable.textContent == opening + " " + addition.trimmingCharacters(in: .whitespaces))
+        let expected = "\(opening) \(addition.trimmingCharacters(in: .whitespaces)) \(closing)"
+        #expect(readable.textContent == expected)
+    }
+
+    @Test("Retries preserve article attribution and exclude a site footer")
+    func readabilityRetriesKeepOnlyArticleFooter() async throws {
+        let article = "The museum has reopened its ceramics gallery. The new display includes archival photographs and a collection of early studio pieces. School groups can make reservations from next month."
+        let attribution = "Reporting and photographs by the museum archive."
+        let boilerplate = "Website terms cover external links, subscriptions, advertising, and general use. "
+        let html = """
+        <article class="article"><p>\(article)</p>
+        <footer class="article-footer"><p>\(attribution)</p></footer></article>
+        <footer id="footer"><p>\(String(repeating: boilerplate, count: 8))</p></footer>
+        """
+
+        let markdown = try await readerMarkdown(html)
+        #expect(markdown.contains(article))
+        #expect(markdown.contains(attribution))
+        #expect(!markdown.contains(boilerplate.trimmingCharacters(in: .whitespaces)))
+        let readability = await Readability(htmlString: html)
+        let readable = try await readability.parse()
+        #expect(readable.textContent == "\(article) \(attribution)")
     }
 
     @Test("Keeps the article body, drops nav and footer boilerplate")

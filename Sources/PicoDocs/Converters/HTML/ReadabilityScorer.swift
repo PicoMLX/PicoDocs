@@ -38,16 +38,16 @@ enum ReadabilityScorer {
         static let filterUnlikelyNodes = Self(rawValue: 1 << 0)
         static let classWeights = Self(rawValue: 1 << 1)
         static let filterShortSiblings = Self(rawValue: 1 << 2)
-        static let filterCommentContainers = Self(rawValue: 1 << 3)
+        static let filterExplicitBoilerplate = Self(rawValue: 1 << 3)
     }
 
     private static let initialHeuristics: Heuristics = [.filterUnlikelyNodes, .classWeights, .filterShortSiblings]
-    // Retries relax broad pruning while keeping explicit comment containers
-    // out of the article regardless of the wrapper used for its main text.
+    // Retries relax broad pruning while continuing to remove explicit
+    // discussion containers and site footers.
     private static let retries: [Heuristics] = [
-        [.filterCommentContainers, .classWeights, .filterShortSiblings],
-        [.filterCommentContainers, .filterShortSiblings],
-        [.filterCommentContainers],
+        [.filterExplicitBoilerplate, .classWeights, .filterShortSiblings],
+        [.filterExplicitBoilerplate, .filterShortSiblings],
+        [.filterExplicitBoilerplate],
     ]
 
     /// Each attempt reparses the original document because stripping and
@@ -59,32 +59,76 @@ enum ReadabilityScorer {
               let first = parseAttempt(document, heuristics: initialHeuristics) else { return nil }
         guard first.readable.length < retryBelowTextLength else { return first }
 
-        let articleText = selectedSemanticArticleText(in: first.article)
+        let retainedBlocks = selectedSemanticArticle(in: first.article).map(narrativeBlocks) ?? []
         var best = first
         for heuristics in retries {
             guard !Task.isCancelled, let document = try? SwiftSoup.parse(html, baseURI) else { break }
             guard let result = parseAttempt(document, heuristics: heuristics) else { continue }
-            // Keep a strict selection that already contains an article unless
-            // the new selection retains its content.
-            if let articleText, !result.readable.textContent.contains(articleText) { continue }
+            // Recovered blocks can appear between the original paragraphs.
+            guard retains(retainedBlocks, in: result.readable.textContent) else { continue }
             if result.readable.length >= retryBelowTextLength { return result }
             if result.readable.length > best.readable.length { best = result }
         }
         return best
     }
 
-    private static func selectedSemanticArticleText(in root: Element) -> String? {
+    private static func isSemanticArticle(_ element: Element) -> Bool {
+        element.tagName().lowercased() == "article" || attr(element, "role").lowercased() == "article"
+    }
+
+    private static func selectedSemanticArticle(in root: Element) -> Element? {
         var ancestor: Element? = root
         while let element = ancestor {
-            if element.tagName() == "article" || attr(element, "role") == "article" { return text(root) }
+            if isSemanticArticle(element) { return root }
             ancestor = element.parent()
         }
         // Sibling assembly can return a wrapper around the selected article.
-        for element in (try? root.select("article, [role=article]"))?.array() ?? [] {
-            let content = text(element)
-            if content.count >= minArticleTextLength { return content }
+        return (try? root.select("article, [role=article]"))?.array().first {
+            text($0).count >= minArticleTextLength
         }
-        return nil
+    }
+
+    /// Collect disjoint text runs at DOM block boundaries, keeping inline
+    /// phrases and visible text in mixed-content containers together.
+    private static func narrativeBlocks(in root: Element) -> [String] {
+        var pending: [(Node, Bool)] = [(root, false)]
+        var blocks: [String] = []
+        var inlineText = ""
+        func flush() {
+            let block = StringUtil.normaliseWhitespace(inlineText).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !block.isEmpty { blocks.append(block) }
+            inlineText = ""
+        }
+        while let (node, exiting) = pending.popLast() {
+            if exiting {
+                flush()
+            } else if let text = node as? TextNode {
+                inlineText += text.getWholeText()
+            } else if let element = node as? Element {
+                if element.isBlock() {
+                    flush()
+                    pending.append((element, true))
+                } else if element.tagName().lowercased() == "br" {
+                    inlineText.append(" ")
+                }
+                pending.append(contentsOf: element.getChildNodes().reversed().map { ($0, false) })
+            }
+        }
+        flush()
+        return blocks
+    }
+
+    private static func retains(_ blocks: [String], in candidate: String) -> Bool {
+        guard !blocks.isEmpty else { return true }
+        let normalized = StringUtil.normaliseWhitespace(candidate)
+        var start = normalized.startIndex
+        for block in blocks {
+            guard let match = normalized.range(of: block, options: .literal, range: start..<normalized.endIndex) else {
+                return false
+            }
+            start = match.upperBound
+        }
+        return true
     }
 
     private static func parseAttempt(_ document: Document, heuristics: Heuristics) -> Result? {
@@ -201,13 +245,15 @@ enum ReadabilityScorer {
     /// pruning whole subtrees in place. We never recurse into a node we remove,
     /// so discarded subtrees aren't processed (cheaper than flattening the whole
     /// tree first, then revisiting children of already-removed ancestors).
-    private static func stripUnlikelyNodes(in element: Element, heuristics: Heuristics) {
+    private static func stripUnlikelyNodes(in element: Element, heuristics: Heuristics, insideArticle: Bool = false) {
+        let articleContext = insideArticle || isSemanticArticle(element)
         for child in element.children().array() {
             let tag = child.tagName().lowercased()
             // Never strip anchors themselves, but still descend into kept nodes.
             if tag != "a" {
+                let siteFooter = !articleContext && (tag == "footer" || attr(child, "role").lowercased() == "contentinfo")
                 if stripTags.contains(tag)
-                    || (heuristics.contains(.filterCommentContainers) && isCommentContainer(child)) {
+                    || (heuristics.contains(.filterExplicitBoilerplate) && (siteFooter || isCommentContainer(child))) {
                     try? child.remove()
                     continue
                 }
@@ -222,7 +268,7 @@ enum ReadabilityScorer {
                     }
                 }
             }
-            stripUnlikelyNodes(in: child, heuristics: heuristics)
+            stripUnlikelyNodes(in: child, heuristics: heuristics, insideArticle: articleContext)
         }
     }
 
