@@ -16,12 +16,24 @@ import Vision
 
 /// Recognizes text in a `CGImage` using Vision's `VNRecognizeTextRequest`.
 ///
-/// Stateless and `Sendable`. The recognition call is synchronous and
-/// CPU-intensive (Vision offers no async variant on the platforms PicoDocs
+/// The recognition call is synchronous and CPU-intensive
+/// (Vision offers no async variant on the platforms PicoDocs
 /// targets — the async `RecognizeTextRequest` is iOS 18 / macOS 15, past our
 /// deployment floor), so this service uses `runOffCooperativePool` to keep the
 /// blocking work off the Swift concurrency cooperative thread pool.
-struct VisionOCRService: OCRService {
+public struct VisionOCRService: OCRService {
+
+    private let recognitionLanguages: [String]?
+
+    /// Use the supplied languages in priority order. Pass nil for Vision's defaults.
+    public init(recognitionLanguages: [String]? = nil) {
+        self.recognitionLanguages = recognitionLanguages
+    }
+
+    /// Language identifiers supported by the service's accurate request on this device.
+    public static func supportedRecognitionLanguages() throws -> [String] {
+        try makeRequest(languages: nil).supportedRecognitionLanguages()
+    }
 
     /// Discretizes Vision's normalized (0...1) y-coordinate into fixed rows so
     /// observations on the same visual line group together. Also the minimum y
@@ -31,10 +43,7 @@ struct VisionOCRService: OCRService {
     /// Recognized text as lines in natural reading order (top-to-bottom, then
     /// left-to-right). Empty when the image holds no legible text.
     private func recognizeLines(in image: CGImage, languages: [String]?) throws -> [String] {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        if let languages { request.recognitionLanguages = languages }
+        let request = Self.makeRequest(languages: languages ?? recognitionLanguages)
 
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         try handler.perform([request])
@@ -56,6 +65,14 @@ struct VisionOCRService: OCRService {
             .sorted { lhs, rhs in lhs.row == rhs.row ? lhs.x < rhs.x : lhs.row > rhs.row }
             .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+    }
+
+    private static func makeRequest(languages: [String]?) -> VNRecognizeTextRequest {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        if let languages { request.recognitionLanguages = languages }
+        return request
     }
 
     private enum Rotation: Hashable {
@@ -104,8 +121,9 @@ struct VisionOCRService: OCRService {
         return strongest.key
     }
 
-    /// Recognized text as a single newline-joined string (see `recognizeLines`).
-    func recognizeText(in image: CGImage, languages: [String]?) async throws -> String {
+    /// Recognized text as newline-separated lines. An explicit language list
+    /// overrides the instance configuration for this request.
+    public func recognizeText(in image: CGImage, languages: [String]?) async throws -> String {
         try Task.checkCancellation()
         let text = try await Self.runOffCooperativePool {
             try recognizeLines(in: image, languages: languages).joined(separator: "\n")

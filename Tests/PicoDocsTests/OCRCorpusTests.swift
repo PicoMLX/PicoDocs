@@ -5,6 +5,8 @@ import Testing
 
 @Suite("Vision OCR corpus")
 struct OCRCorpusTests {
+    private static let supportsArabic = (try? VisionOCRService.supportedRecognitionLanguages().contains("ar-SA")) == true
+
     @Test("Upright Tesseract images match the reference text", arguments: ["phototest", "eurotext"])
     func upright(_ name: String) async throws {
         let errorRate = try await Self.errorRate(image: "\(name).tif", reference: "\(name).txt")
@@ -18,20 +20,33 @@ struct OCRCorpusTests {
         #expect(errorRate <= 0.05, "Character error rate: \(errorRate)")
     }
 
-    @Test("Arabic and Hebrew images yield recognizable words",
-          .disabled("The default service yields no text for either fixture. PicoDocs #119."),
-          arguments: [("arabic.tif", "العربي"), ("hebrew.png", "שמואל היה")])
-    func rightToLeft(_ image: String, _ sample: String) async throws {
-        let text = try await Self.recognize(image)
+    @Test("Opt-in Arabic Vision recognition reads the pinned Arabic fixture",
+          .enabled(if: supportsArabic, "This Vision revision does not list ar-SA."))
+    func arabicWithExplicitLanguage() async throws {
+        let vision = VisionOCRService(recognitionLanguages: ["ar-SA"])
+        let registry = DocumentConverterRegistry.default
+            .registering(ImageOCRConverter(ocr: vision), priority: -1)
+        let text = try await Self.recognize("arabic.tif", registry: registry)
+        #expect(Self.removingDiacritics(text).contains("العربي"))
+    }
+
+    @Test("Default Vision recognizes Hebrew",
+          .disabled("Default multilingual and Hebrew recognition are tracked in PicoDocs #119."))
+    func hebrew() async throws {
+        let text = try await Self.recognize("hebrew.png")
+        #expect(Self.removingDiacritics(text).contains("שמואל היה"))
+    }
+
+    private static func removingDiacritics(_ text: String) -> String {
         let letters = text.decomposedStringWithCanonicalMapping.unicodeScalars.filter {
             $0.properties.generalCategory != .nonspacingMark
         }
-        #expect(String(String.UnicodeScalarView(letters)).contains(sample))
+        return String(String.UnicodeScalarView(letters))
     }
 
-    private static func recognize(_ image: String) async throws -> String {
+    private static func recognize(_ image: String, registry: DocumentConverterRegistry = .default) async throws -> String {
         let data = try Fixture.corpusData("tesseract/\(image)")
-        let result = try await PicoDocsEngine.convert(data: data, filename: image)
+        let result = try await PicoDocsEngine.convert(data: data, filename: image, registry: registry)
         return result.sections.map(\.markdown).joined(separator: "\n")
     }
 

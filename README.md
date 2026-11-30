@@ -69,6 +69,36 @@ try await doc.parse()
 print(doc.exportedContent?.joined(separator: "\n\n") ?? "")
 ```
 
+## Choosing Vision OCR languages
+
+PicoDocs uses the system Vision defaults when no languages are supplied. To opt
+in to particular languages, check the identifiers supported by the current
+Vision request and pass them in priority order. An opt-in still runs one
+recognition request per OCR page.
+
+Register the configured service for images and scanned PDFs on macOS.
+
+```swift
+if try VisionOCRService.supportedRecognitionLanguages().contains("ar-SA") {
+    let ocr = VisionOCRService(recognitionLanguages: ["ar-SA"])
+    let registry = DocumentConverterRegistry.default
+        .registering(ImageOCRConverter(ocr: ocr), priority: -1)
+        .registering(PDFConverter(ocr: ocr), priority: -1)
+    let text = try await PicoDocsEngine.export(
+        data: imageBytes, filename: "scan.tif", to: .plaintext, registry: registry
+    )
+}
+```
+
+The pinned Tesseract Arabic fixture verifies the `ar-SA` opt-in on systems that
+support it. Default multilingual recognition and Hebrew coverage are tracked in
+[#119](https://github.com/PicoMLX/PicoDocs/issues/119).
+
+The [optional MLX backend](Extras/PicoDocsMLXOCR/README.md) infers the language
+from the image. Its pinned 4-bit checkpoint read `العربي` from the Tesseract
+Arabic fixture and produced Hebrew text with transcription errors on the Hebrew
+fixture.
+
 ## Exporting (Markdown / LLM output → office files)
 
 PicoDocs can also go the other way: turn LLM Markdown output (or a structured
