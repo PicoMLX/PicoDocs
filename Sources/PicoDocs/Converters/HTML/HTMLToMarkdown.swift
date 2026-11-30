@@ -18,9 +18,9 @@ enum HTMLToMarkdown {
         let document = try SwiftSoup.parse(html, baseURI ?? "")
         let title = (try? document.title()).flatMap { $0.isEmpty ? nil : $0 }
         let root: Node = document.body() ?? document
-        var out = ""
+        var out = MarkdownOutput()
         renderChildren(of: root, into: &out)
-        let markdown = normalizeBlankLines(out).trimmingCharacters(in: .whitespacesAndNewlines)
+        let markdown = normalizeBlankLines(out.text).trimmingCharacters(in: .whitespacesAndNewlines)
         return (title, markdown)
     }
 
@@ -33,14 +33,31 @@ enum HTMLToMarkdown {
     /// (e.g. a `<table>` chosen as the Readability top candidate) goes through
     /// the matching block handler rather than having its cells concatenated.
     static func convert(element: Element) -> String {
-        var out = ""
+        var out = MarkdownOutput()
         render(element, into: &out)
-        return normalizeBlankLines(out).trimmingCharacters(in: .whitespacesAndNewlines)
+        return normalizeBlankLines(out.text).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - Walking
 
-    private static func renderChildren(of node: Node, into out: inout String, preserveWhitespace: Bool = false, inList: Bool = false, depth: Int = 0) {
+    private struct MarkdownOutput {
+        var text = ""
+        private(set) var endsInInlineTeX = false
+
+        mutating func append(_ fragment: String, endsInInlineTeX: Bool = false) {
+            guard let first = fragment.unicodeScalars.first else { return }
+            // Mark only equations emitted by the importer. A closing dollar
+            // followed by a digit would otherwise be ambiguous with a price.
+            if self.endsInInlineTeX, text.last == "$", CharacterSet.decimalDigits.contains(first) {
+                text.append(" ")
+            }
+            text += fragment
+            self.endsInInlineTeX = endsInInlineTeX
+                || (self.endsInInlineTeX && fragment.allSatisfy(\.isWhitespace))
+        }
+    }
+
+    private static func renderChildren(of node: Node, into out: inout MarkdownOutput, preserveWhitespace: Bool = false, inList: Bool = false, depth: Int = 0) {
         for child in node.getChildNodes() {
             render(child, into: &out, preserveWhitespace: preserveWhitespace, inList: inList, depth: depth + 1)
         }
@@ -48,10 +65,11 @@ enum HTMLToMarkdown {
 
     /// Renders an element's children to a trimmed inline string (whitespace
     /// collapsed — used for headings, links, emphasis, etc.).
-    private static func inlineString(_ element: Element, inList: Bool, depth: Int) -> String {
-        var s = ""
-        renderChildren(of: element, into: &s, inList: inList, depth: depth)
-        return collapseWhitespace(consumeListBoundaries(s)).trimmingCharacters(in: .whitespaces)
+    private static func inlineContent(_ element: Element, inList: Bool, depth: Int) -> MarkdownOutput {
+        var out = MarkdownOutput()
+        renderChildren(of: element, into: &out, inList: inList, depth: depth)
+        out.text = collapseWhitespace(consumeListBoundaries(out.text)).trimmingCharacters(in: .whitespaces)
+        return out
     }
 
     /// Flattened contexts cannot carry block metadata. Literal source text is
@@ -62,19 +80,19 @@ enum HTMLToMarkdown {
         })
     }
 
-    private static func render(_ node: Node, into out: inout String, preserveWhitespace: Bool = false, inList: Bool = false, depth: Int = 0) {
+    private static func render(_ node: Node, into out: inout MarkdownOutput, preserveWhitespace: Bool = false, inList: Bool = false, depth: Int = 0) {
         // Bound semantic recursion while retaining all visible text from an
         // unusually deep subtree. The fallback traversal itself is iterative.
         guard depth < 64 else {
             let text = flattenedText(node)
-            out += preserveWhitespace ? text : escapeLiteral(collapseWhitespace(text), blockSyntax: inList)
+            out.append(preserveWhitespace ? text : escapeLiteral(collapseWhitespace(text), blockSyntax: inList))
             return
         }
         if let text = node as? TextNode {
             let whole = text.getWholeText()
             // Canonical Markdown must distinguish literal source characters
             // from markup emitted by semantic HTML tags.
-            out += preserveWhitespace ? whole : escapeLiteral(collapseWhitespace(whole), blockSyntax: inList)
+            out.append(preserveWhitespace ? whole : escapeLiteral(collapseWhitespace(whole), blockSyntax: inList))
             return
         }
         guard let element = node as? Element else { return }
@@ -85,40 +103,44 @@ enum HTMLToMarkdown {
 
         case "h1", "h2", "h3", "h4", "h5", "h6":
             let level = Int(element.tagName().dropFirst()) ?? 1
-            let text = inlineString(element, inList: inList, depth: depth)
-            if !text.isEmpty { out += "\n\n\(String(repeating: "#", count: level)) \(text)\n\n" }
+            let text = inlineContent(element, inList: inList, depth: depth).text
+            if !text.isEmpty { out.append("\n\n\(String(repeating: "#", count: level)) \(text)\n\n") }
 
         case "br":
-            out += "  \n"
+            out.append("  \n")
 
         case "hr":
-            out += "\n\n---\n\n"
+            out.append("\n\n---\n\n")
 
         case "strong", "b":
-            let t = inlineString(element, inList: inList, depth: depth)
-            if !t.isEmpty { out += "**\(t)**" }
+            let t = inlineContent(element, inList: inList, depth: depth).text
+            if !t.isEmpty { out.append("**\(t)**") }
 
         case "em", "i":
-            let t = inlineString(element, inList: inList, depth: depth)
-            if !t.isEmpty { out += "*\(t)*" }
+            let t = inlineContent(element, inList: inList, depth: depth).text
+            if !t.isEmpty { out.append("*\(t)*") }
 
         case "code":
             if element.parent()?.tagName().lowercased() == "pre" {
                 renderChildren(of: element, into: &out, preserveWhitespace: true, inList: inList, depth: depth) // inside a fenced block
             } else {
                 let t = (try? element.text()) ?? ""
-                if !t.isEmpty { out += "`\(t)`" }
+                if !t.isEmpty { out.append("`\(t)`") }
             }
 
         case "pre":
-            out += "\n\n```\n"
+            out.append("\n\n```\n")
             renderChildren(of: element, into: &out, preserveWhitespace: true, inList: inList, depth: depth)
-            out += "\n```\n\n"
+            out.append("\n```\n\n")
 
         case "a":
-            let text = inlineString(element, inList: inList, depth: depth)
+            let label = inlineContent(element, inList: inList, depth: depth)
             let href = canonicalDestination(resolvedURL(element, attribute: "href"))
-            out += (href.isEmpty || text.isEmpty) ? text : "[\(text)](\(href))"
+            if href.isEmpty {
+                out.append(label.text, endsInInlineTeX: label.endsInInlineTeX)
+            } else if !label.text.isEmpty {
+                out.append("[\(label.text)](\(href))")
+            }
 
         case "img":
             let source = imageSource(element)
@@ -126,7 +148,7 @@ enum HTMLToMarkdown {
             let alt = escapeLiteral((try? element.attr("alt")) ?? "", blockSyntax: false)
             let absolute = StringUtil.resolve(element.getBaseUri(), relUrl: source)
             let src = canonicalDestination(absolute.isEmpty ? source : absolute)
-            out += "![\(alt)](\(src))"
+            out.append("![\(alt)](\(src))")
 
         case "math", "mjx-container":
             guard let math = accessibleMath(element) else {
@@ -141,10 +163,12 @@ enum HTMLToMarkdown {
             }
             let delimiter = display ? "$$" : "$"
             let text = content.isTeX && !display ? unfoldInlineTeX(content.text) : content.text
+            guard !text.isEmpty else { return }
             let formula = content.isTeX
                 ? delimiter + text + delimiter
                 : escapeLiteral(text, blockSyntax: inList)
-            out += display ? "\n\n\(formula)\n\n" : formula
+            out.append(display ? "\n\n\(formula)\n\n" : formula,
+                       endsInInlineTeX: content.isTeX && !display && !preserveWhitespace)
 
         case "ul", "ol":
             let list = renderList(element, ordered: element.tagName().lowercased() == "ol", depth: depth)
@@ -153,26 +177,26 @@ enum HTMLToMarkdown {
             // transparent containers or adjacent child lists inside one item.
             // Emit the signal without rescanning accumulated output per list.
             // Normalization drops it at the beginning of a new block scope.
-            out += "\n\n" + MarkdownLiteral.listRestartBoundary + "\n\n" + list + "\n\n"
+            out.append("\n\n" + MarkdownLiteral.listRestartBoundary + "\n\n" + list + "\n\n")
 
         case "blockquote":
-            var inner = ""
+            var inner = MarkdownOutput()
             renderChildren(of: element, into: &inner, preserveWhitespace: preserveWhitespace, inList: inList, depth: depth)
-            let quoted = normalizeBlankLines(consumeListBoundaries(inner))
+            let quoted = normalizeBlankLines(consumeListBoundaries(inner.text))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .components(separatedBy: "\n")
                 .map { $0.isEmpty ? ">" : "> \($0)" }
                 .joined(separator: "\n")
-            if !quoted.isEmpty { out += "\n\n\(quoted)\n\n" }
+            if !quoted.isEmpty { out.append("\n\n\(quoted)\n\n") }
 
         case "table":
             let table = renderTable(element, inList: inList, depth: depth)
-            if !table.isEmpty { out += "\n\n\(table)\n\n" }
+            if !table.isEmpty { out.append("\n\n\(table)\n\n") }
 
         case "p", "div", "section", "article", "main", "header", "footer", "figure", "figcaption":
-            out += "\n\n"
+            out.append("\n\n")
             renderChildren(of: element, into: &out, preserveWhitespace: preserveWhitespace, inList: inList, depth: depth)
-            out += "\n\n"
+            out.append("\n\n")
 
         default:
             renderChildren(of: element, into: &out, preserveWhitespace: preserveWhitespace, inList: inList, depth: depth)
@@ -215,11 +239,22 @@ enum HTMLToMarkdown {
     /// Single-dollar spans have one logical line. Remove source indentation
     /// around wraps while retaining TeX escapes and spacing within each line.
     private static func unfoldInlineTeX(_ tex: String) -> String {
-        guard tex.rangeOfCharacter(from: .newlines) != nil else { return tex }
+        guard tex.unicodeScalars.contains("%") || tex.rangeOfCharacter(from: .newlines) != nil else { return tex }
         return tex.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .map { texBeforeComment($0).trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
             .joined(separator: " ")
+    }
+
+    private static func texBeforeComment(_ line: String) -> Substring {
+        let scalars = line.unicodeScalars
+        var escaped = false
+        for index in scalars.indices {
+            let scalar = scalars[index]
+            if scalar == "%", !escaped { return line[..<index] }
+            escaped = scalar == "\\" && !escaped
+        }
+        return line[...]
     }
 
     private static func mathContent(_ math: Element) -> (text: String, isTeX: Bool) {
@@ -318,9 +353,9 @@ enum HTMLToMarkdown {
         var lines: [String] = []
         var index = 1
         for child in element.children().array() where child.tagName().lowercased() == "li" {
-            var itemBody = ""
+            var itemBody = MarkdownOutput()
             renderChildren(of: child, into: &itemBody, inList: true, depth: depth)
-            let text = normalizeBlankLines(itemBody).trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = normalizeBlankLines(itemBody.text).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { continue }
             let marker = ordered ? "\(index). " : "- "
             let indent = String(repeating: " ", count: marker.count)
@@ -343,11 +378,11 @@ enum HTMLToMarkdown {
                 // Render the cell's children through the walker so inline links /
                 // images / emphasis survive; collapse to a single line (table
                 // cells can't contain newlines) and escape pipes.
-                var rendered = ""
-                renderChildren(of: cell, into: &rendered, inList: inList, depth: depth)
+                var output = MarkdownOutput()
+                renderChildren(of: cell, into: &output, inList: inList, depth: depth)
                 // A table cell flattens block structure to inline text. Consume
                 // generated list metadata before that marker can become visible.
-                rendered = consumeListBoundaries(rendered)
+                let rendered = consumeListBoundaries(output.text)
                 return MarkdownTableCell.escapeCanonicalDelimiters(
                     collapseWhitespace(rendered).trimmingCharacters(in: .whitespaces)
                 )

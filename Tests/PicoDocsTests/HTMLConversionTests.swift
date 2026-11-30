@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import SwiftSoup
 import Testing
 import ZIPFoundation
 @testable import PicoDocs
@@ -187,15 +188,15 @@ struct HTMLConversionTests {
         }
     }
 
-    @Test("Line-wrapped inline TeX alternatives export as single opaque spans", arguments: [true, false])
+    @Test("Inline TeX drops comments and retains nearby citations", arguments: [true, false])
     func inlineTeXLineWrapping(_ enhanceReadability: Bool) async throws {
         let source = #"""
         <article>
         <p>A substantial introductory paragraph identifies this article for Readability while providing enough prose
         to score the same content with both inline math alternatives throughout the common conversion path.</p>
-        <p>Alternate text <math alttext="\{x\}&#10;&#9;+  \{y\}"><mi>visible alt</mi></math> follows.</p>
-        <p>Annotation <math><semantics><mi>visible annotation</mi><annotation encoding="application/x-tex">\{p\}
-          + \{q\}</annotation></semantics></math> follows.</p>
+        <p>Alternate text <math alttext="\{x\}\%% discarded alt note&#10;&#9;+  \{y\}"><mi>visible alt</mi></math><sup><span>2</span></sup> follows.</p>
+        <p>Annotation <a><math><semantics><mi>visible annotation</mi><annotation encoding="application/x-tex">\{p\}\\% discarded annotation note
+          + \{q\}</annotation></semantics></math> </a>٣ follows.</p>
         </article>
         """#
         let result = try await PicoDocsEngine.convert(
@@ -204,18 +205,21 @@ struct HTMLConversionTests {
         let markdown = result.markdown()
         let plaintext = try DocumentRenderer.render(result, to: .plaintext)
         let html = try DocumentRenderer.render(result, to: .html)
-        let formulas = [#"$\{x\} +  \{y\}$"#, #"$\{p\} + \{q\}$"#]
+        let formulas = [#"$\{x\}\% +  \{y\}$ 2 follows."#, #"$\{p\}\\ + \{q\}$ ٣ follows."#]
+        #expect(!markdown.contains("discarded"))
         for formula in formulas {
             #expect(markdown.contains(formula))
             #expect(plaintext.contains(formula))
             #expect(html.contains(formula))
         }
-        for (format, path) in [(ExportableFileType.docx, "word/document.xml"), (.pptx, "ppt/slides/slide1.xml")] {
+        for (format, path, tag) in [(ExportableFileType.docx, "word/document.xml", "w:t"), (.pptx, "ppt/slides/slide1.xml", "a:t")] {
             let data = try PicoDocsEngine.write(result, to: format)
             let archive = try Archive(data: data, accessMode: .read)
             let extracted = try ZIPEntryReader.read(archive, path: path)
             let xml = String(decoding: try #require(extracted), as: UTF8.self)
-            for formula in formulas { #expect(xml.contains(formula)) }
+            let document = try SwiftSoup.parse(xml, "", SwiftSoup.Parser.xmlParser())
+            let text = try document.getElementsByTag(tag).array().map { try $0.text(trimAndNormaliseWhitespace: false) }.joined()
+            for formula in formulas { #expect(text.contains(formula)) }
         }
     }
 
