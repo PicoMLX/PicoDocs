@@ -506,6 +506,32 @@ struct OCRTests {
         #expect(result.sections.contains { $0.metadata["extractionMethod"] == "vision-ocr" })
     }
 
+    @Test func visualSearchKeepsNativeCaptionAndOCR() async throws {
+        for caption in ["7", "Revenue by region"] {
+            let pdf = Self.imageOnlyPDF(Self.makeTextImage("Order 12345"), caption: caption)
+            let registry = DocumentConverterRegistry().registering(PDFConverter.forVisualSearch(ocr: StubOCR()))
+            let result = try await PicoDocsEngine.convert(data: pdf, filename: "scan.pdf", registry: registry)
+            #expect(result.sections.map(\.markdown) == [caption, "Text from the injected service"])
+            #expect(result.sections.first?.metadata["visualCandidate"] == "true")
+            #expect(result.sections.allSatisfy { $0.pageRange == 1...1 })
+            let normal = try await PicoDocsEngine.convert(data: pdf, filename: "scan.pdf")
+            #expect(normal.sections.map(\.markdown) == [caption])
+        }
+    }
+
+    @Test func visualSearchCanRenderAfterOCRFailure() async throws {
+        struct Broken: OCRService {
+            func recognizeText(in image: CGImage, languages: [String]?) async throws -> String {
+                throw CocoaError(.fileReadUnknown)
+            }
+        }
+        let pdf = Self.imageOnlyPDF(Self.makeTextImage("Order 12345"))
+        let registry = DocumentConverterRegistry().registering(PDFConverter.forVisualSearch(ocr: Broken()))
+        let result = try await PicoDocsEngine.convert(data: pdf, filename: "scan.pdf", registry: registry)
+        #expect(result.sections.first?.metadata["ocrFailed"] == "true")
+        #expect(result.sections.first?.pageRange == 1...1)
+    }
+
     @Test func imageOnlyPDFUsesInjectedOCRService() async throws {
         let pdf = Self.imageOnlyPDF(Self.makeTextImage("Source bitmap text"))
         let registry = DocumentConverterRegistry().registering(PDFConverter(ocr: StubOCR()))
@@ -653,13 +679,19 @@ struct OCRTests {
 
     /// Builds a single-page PDF whose only content is `image` — no text layer, so
     /// PDFKit extraction comes up empty and the OCR fallback runs.
-    private static func imageOnlyPDF(_ image: CGImage) -> Data {
+    private static func imageOnlyPDF(_ image: CGImage, caption: String? = nil) -> Data {
         let data = NSMutableData()
         let consumer = CGDataConsumer(data: data as CFMutableData)!
         var mediaBox = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let context = CGContext(consumer: consumer, mediaBox: &mediaBox, nil)!
         context.beginPDFPage(nil)
         context.draw(image, in: mediaBox)
+        if let caption {
+            let font = CTFontCreateWithName("Helvetica" as CFString, 20, nil)
+            let attributed = CFAttributedStringCreate(nil, caption as CFString, [kCTFontAttributeName: font] as CFDictionary)!
+            context.textPosition = CGPoint(x: 10, y: 20)
+            CTLineDraw(CTLineCreateWithAttributedString(attributed), context)
+        }
         context.endPDFPage()
         context.closePDF()
         return data as Data

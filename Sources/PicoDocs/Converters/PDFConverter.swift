@@ -23,6 +23,15 @@ public struct PDFConverter: DocumentConverter {
 
     #if canImport(Vision)
     private let ocr: any OCRService
+    private var visualSearch = false
+
+    /// Search can render pages independently, even if Vision fails. Keep the
+    /// default export contract (including errors and one section per page).
+    public static func forVisualSearch(ocr: any OCRService = VisionOCRService()) -> Self {
+        var converter = Self(ocr: ocr)
+        converter.visualSearch = true
+        return converter
+    }
 
     public init() { self.init(ocr: VisionOCRService()) }
 
@@ -60,17 +69,23 @@ public struct PDFConverter: DocumentConverter {
             let pageNumber = index + 1
 
             let text = (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            #if canImport(Vision)
+            let mixed = visualSearch && !text.isEmpty && Self.needsRaster(page, text: text)
+            #else
+            let mixed = false
+            #endif
             if !text.isEmpty {
                 sections.append(DocumentSection(
                     kind: .body,
                     markdown: text,
                     pageRange: pageNumber...pageNumber,
-                    metadata: ["extractionMethod": "pdfkit"]
+                    metadata: mixed ? ["extractionMethod": "pdfkit", "visualCandidate": "true"]
+                                    : ["extractionMethod": "pdfkit"]
                 ))
-                continue
+                if !mixed { continue }
             }
 
-            // No selectable text on this page — likely scanned or exported as an
+            // Missing or unreliable selectable text, possibly exported as an
             // image. Fall back to on-device OCR when enabled and available.
             //
             // Offload synchronous page rendering before calling the OCR service.
@@ -98,6 +113,12 @@ public struct PDFConverter: DocumentConverter {
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
+                    try Task.checkCancellation()
+                    if visualSearch {
+                        // Preserve the page number without inventing searchable text.
+                        sections.append(DocumentSection(kind: .metadata, markdown: "",
+                            pageRange: pageNumber...pageNumber, metadata: ["ocrFailed": "true"]))
+                    }
                     firstOCRError = firstOCRError ?? error
                     continue
                 }
@@ -136,6 +157,39 @@ public struct PDFConverter: DocumentConverter {
     }
 
     #if canImport(Vision)
+    // A page number or corrupt text layer is not proof that a page is
+    // searchable. Inspect the resource dictionary without decoding images.
+    private static func needsRaster(_ page: PDFPage, text: String) -> Bool {
+        if text.count <= 4 || text.contains("\u{FFFD}") || Set(text.prefix(128)).count <= 3 { return true }
+        guard let dictionary = page.pageRef?.dictionary else { return false }
+        var resources: CGPDFDictionaryRef?
+        var objects: CGPDFDictionaryRef?
+        var node: CGPDFDictionaryRef? = dictionary
+        for _ in 0..<16 {
+            guard let current = node else { break }
+            if CGPDFDictionaryGetDictionary(current, "Resources", &resources) { break }
+            guard CGPDFDictionaryGetDictionary(current, "Parent", &node) else { break }
+        }
+        guard let resources, CGPDFDictionaryGetDictionary(resources, "XObject", &objects),
+              let objects else { return false }
+        var found = false
+        CGPDFDictionaryApplyBlock(objects, { _, object, _ in
+            var stream: CGPDFStreamRef?
+            guard CGPDFObjectGetValue(object, .stream, &stream), let stream,
+                  let info = CGPDFStreamGetDictionary(stream) else { return true }
+            var width: CGPDFInteger = 0, height: CGPDFInteger = 0
+            if CGPDFDictionaryGetInteger(info, "Width", &width),
+               CGPDFDictionaryGetInteger(info, "Height", &height) {
+                found = min(width, height) >= 128 && (text.count < 256 || max(width, height) >= 768)
+            } else if text.count < 128 {
+                // A form XObject may contain a nested scan or vector chart.
+                found = true
+            }
+            return !found
+        }, nil)
+        return found
+    }
+
     /// Render resolution for OCR. 300 DPI is a common scan resolution and gives
     /// Vision ample detail; `renderImage` additionally caps the pixel dimensions
     /// so an unusually large page can't allocate an unbounded bitmap.
