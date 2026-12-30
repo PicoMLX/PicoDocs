@@ -375,3 +375,21 @@ The evaluator supports numeric COUNTIF, SUMIF and AVERAGEIF criteria (a number, 
 DATE accepts valid dates in 1900–9999. YEAR, MONTH and DAY interpret positive Excel serials using the 1900 date system, including serial 60. Date overflow, two-digit years, the 1904 system and locale-dependent date strings are outside this subset. Grid changes translate ranges before recomputing the caches.
 
 Set `Authoring.Chart.kind` to `bar` for horizontal bars or `line` for lines with markers. The default is `column`. All three use editable series linked to worksheet cells. To generate comparison workbooks from the same dataset, set PICODOCS_SAMPLE_DIRECTORY to an existing output folder and run the ChartKindTests suite.
+
+### Brand kits and named fields
+
+Supply an optional `Request.brand` with a name, theme, optional footer and optional
+slideLogo asset key. It overrides the content palette. Word defaults to the brand
+name in the header, the supplied footer and page numbers. Explicit Word furniture
+wins. Excel uses the shared palette and font. PowerPoint uses a matching master
+and cannot take a second master. See `BrandKit.formats`.
+
+For existing documents, use `OfficeTemplate.discover(in:format:)` to compile
+whole-field markers such as `{{client}}` from inspectable Word paragraphs,
+table cells, picture alt text, slide runs and worksheet labels. Keep each marker
+alone in one location. Discovery only scans editable targets. Verify the field
+list against the intended template before offering it to a model. Repeated
+names share a value. Add numeric or formula fields explicitly. Pass the original
+bytes and JSON such as `{"client":{"text":"Northwind"}}` to
+`render(from:json:assets:)`. Images use caller asset keys. Templates support
+up to 32 locations and 16 MiB, with the existing cumulative edit budget.

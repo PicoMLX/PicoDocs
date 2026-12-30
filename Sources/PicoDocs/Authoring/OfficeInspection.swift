@@ -92,6 +92,12 @@ extension Authoring {
         format: format, targets: targets, nextOffset: cursor < count ? cursor : nil,
         skipped: skipped)
     }
+    return try withOfficeTargets(data, format: format, page)
+  }
+
+  static func withOfficeTargets<Result>(
+    _ data: Data, format: Format, _ page: (Int, (Int) -> OfficeTarget) throws -> Result
+  ) throws -> Result {
     switch format {
     case .docx:
       let blocks = try WordBlocks(wordParts(data).xml(WordEditor.documentPath))
