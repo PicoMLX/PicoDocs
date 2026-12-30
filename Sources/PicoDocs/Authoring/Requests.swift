@@ -18,7 +18,7 @@ extension Authoring {
   }
   public static var capabilities: [Capability] {
     var result: [Capability] = [
-      .init(.docx, create: ["document", "markdown"], edit: ["replace", "append"]),
+      .init(.docx, create: ["document", "markdown"], edit: ["replace", "append", "paragraph", "insertAfter", "removeParagraph", "cell"]),
       .init(.xlsx, create: ["workbook", "markdown"], edit: ["literalCell", "literalGrid"]),
       .init(
         .pptx, create: ["presentation", "markdown"],
