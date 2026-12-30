@@ -13,6 +13,7 @@
 import Foundation
 import CoreGraphics
 import Vision
+import CoreML
 
 /// Recognizes text in a `CGImage` using Vision's `VNRecognizeTextRequest`.
 ///
@@ -42,9 +43,9 @@ public struct VisionOCRService: OCRService {
 
     /// Recognized text as lines in natural reading order (top-to-bottom, then
     /// left-to-right). Empty when the image holds no legible text.
-    private func recognizeLines(in image: CGImage, languages: [String]?) throws -> [String] {
-        let request = Self.makeRequest(languages: languages ?? recognitionLanguages)
-
+    private func recognizeLines(in image: CGImage, languages: [String]?, useCPU: Bool) throws -> [String] {
+        let languages = languages ?? recognitionLanguages
+        let request = useCPU ? try Self.cpuRequest(languages: languages) : Self.makeRequest(languages: languages)
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         try handler.perform([request])
 
@@ -124,12 +125,74 @@ public struct VisionOCRService: OCRService {
     /// Recognized text as newline-separated lines. An explicit language list
     /// overrides the instance configuration for this request.
     public func recognizeText(in image: CGImage, languages: [String]?) async throws -> String {
+        try await Self.withCPUFallback { useCPU in
+            try await Self.runOffCooperativePool {
+                try recognizeLines(in: image, languages: languages, useCPU: useCPU).joined(separator: "\n")
+            }
+        }
+    }
+
+    private struct CPUUnavailable: Error {}
+
+    static func cpuRequest(languages: [String]?) throws -> VNRecognizeTextRequest {
+        let request = makeRequest(languages: languages)
+        let devices = try request.supportedComputeStageDevices
+        guard let cpu = devices[.main]?.first(where: {
+            if case .cpu = $0 { return true }
+            return false
+        }) else { throw CPUUnavailable() }
+        request.setComputeDevice(cpu, for: .main)
+        return request
+    }
+
+    /// Keep Vision's preferred device on the normal path. A compute backend may
+    /// fail to initialize even on a supported machine. Retry just this image once
+    /// with a new accurate request and handler, preserving the original diagnosis
+    /// if CPU selection or recognition also fails.
+    static func withCPUFallback(_ run: (Bool) async throws -> String) async throws -> String {
         try Task.checkCancellation()
-        let text = try await Self.runOffCooperativePool {
-            try recognizeLines(in: image, languages: languages).joined(separator: "\n")
+        let text: String
+        do {
+            text = try await run(false)
+        } catch {
+            try Task.checkCancellation()
+            guard shouldRetry(error) else { throw error }
+            let first = error
+            do {
+                text = try await run(true)
+            } catch {
+                try Task.checkCancellation()
+                if isCancellation(error) { throw error }
+                throw first
+            }
         }
         try Task.checkCancellation()
         return text
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        let ns = error as NSError
+        return error is CancellationError ||
+            (ns.domain == VNErrorDomain && ns.code == VNErrorCode.requestCancelled.rawValue) ||
+            (ns.domain == NSCocoaErrorDomain && ns.code == NSUserCancelledError) ||
+            (ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled)
+    }
+
+    private static func shouldRetry(_ error: Error) -> Bool {
+        if isCancellation(error) { return false }
+        let ns = error as NSError
+        if ns.domain == VNErrorDomain {
+            switch VNErrorCode(rawValue: ns.code) {
+            case .operationFailed, .internalError, .unknownError, .unsupportedComputeDevice:
+                return true
+            default:
+                return false
+            }
+        }
+        // Vision can propagate Swift errors from its compute backend without
+        // wrapping them in VNErrorDomain. Avoid depending on private error names.
+        return ns.domain != NSCocoaErrorDomain && ns.domain != NSPOSIXErrorDomain &&
+            ns.domain != NSURLErrorDomain && ns.domain != NSOSStatusErrorDomain
     }
 
     /// Runs synchronous image decoding, PDF rasterization or Vision recognition
