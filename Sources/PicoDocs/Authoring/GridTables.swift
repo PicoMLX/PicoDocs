@@ -111,8 +111,8 @@ extension GridShift {
   func updateTables(
     _ paths: [String], parts: inout AuthoringParts, width: Int, height: Int,
     values: [Authoring.Cell], source: PartXML
-  ) throws -> [Int: Int] {
-    guard !paths.isEmpty else { return [:] }
+  ) throws -> (headers: [Int: Int], regions: [GridRegion]) {
+    guard !paths.isEmpty else { return ([:], []) }
     // Elements are in closing order. Collect a single literal per header
     // candidate without repeatedly scanning the sheet for each column.
     var labels = [String: String]()
@@ -206,6 +206,6 @@ extension GridShift {
       }
       if !changes.isEmpty { try parts.patch(path, changes) }
     }
-    return headerStyles
+    return (headerStyles, regions)
   }
 }

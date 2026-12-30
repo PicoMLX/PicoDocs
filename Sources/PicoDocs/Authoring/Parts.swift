@@ -74,14 +74,18 @@ struct PartXML {
   let bytes: [UInt8]
   let elements: [Element]
   static let defaultLimit = 16 * 1024 * 1024
-  init(_ data: Data, maximumBytes: Int = Self.defaultLimit) throws {
+  init(_ data: Data, maximumBytes: Int = Self.defaultLimit, textElements: Set<String> = ["t", "v"])
+    throws
+  {
     guard data.count <= maximumBytes else {
       throw Authoring.Failure.limit("XML exceeds \(maximumBytes) bytes")
     }
     bytes = Array(data)
     var found: [Element] = []
-    try OOXMLSourceXML.scan(data, unsupported: Authoring.Failure.unsupported("Expected UTF-8 XML"))
-    { e, _, end in
+    try OOXMLSourceXML.scan(
+      data, unsupported: Authoring.Failure.unsupported("Expected UTF-8 XML"),
+      textElements: textElements
+    ) { e, _, end in
       if end {
         guard found.count < 150000 else { throw Authoring.Failure.limit("Too many XML elements") }
         found.append(e)

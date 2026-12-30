@@ -36,7 +36,7 @@ extension Authoring {
   }
 
   static func translateGrid(_ shift: GridShift, in data: Data) throws -> Data {
-    var doc = try FormulaDocument(data)
+    var doc = try FormulaDocument(data, grid: true)
     return try doc.translate(shift)
   }
 
@@ -148,7 +148,7 @@ private struct FormulaDocument {
     "Use ordinary unprotected XLSX numeric cells and local scalar formulas")
   private static let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 
-  init(_ data: Data) throws {
+  init(_ data: Data, grid: Bool = false) throws {
     parts = try AuthoringParts(data)
     package = try SpreadsheetPackage(
       archive: Archive(data: data, accessMode: .read, pathEncoding: nil))
@@ -205,7 +205,8 @@ private struct FormulaDocument {
       guard let source = parts.files[sheet.partPath], source.count <= PartXML.defaultLimit else {
         throw Self.unsupported
       }
-      let rows = try Self.read(source, s, sheet.name, &budget, &locations)
+      let rows = try Self.read(
+        source, s, sheet.name, &budget, &locations, labels: grid && !charts.isEmpty)
       book.sheets.append(.init(sheet.name, rows: rows))
     }
   }
@@ -213,7 +214,8 @@ private struct FormulaDocument {
   // Parse source addresses once, in physical order. Reserve the rectangular
   // projection before allocation so sparse cells cannot amplify a small ZIP.
   private static func read(
-    _ data: Data, _ s: Int, _ name: String, _ budget: inout Int, _ locations: inout [Location]
+    _ data: Data, _ s: Int, _ name: String, _ budget: inout Int, _ locations: inout [Location],
+    labels: Bool
   ) throws -> [[A.Cell]] {
     var entries: [(Address, A.Cell)] = []
     var found: [Location] = []
@@ -223,9 +225,12 @@ private struct FormulaDocument {
     var address: Address?
     var value: String?
     var formula: String?
+    var inlineLabel: String?
     var seen = false
     var nodes = 0
-    try OOXMLSourceXML.scan(data, unsupported: unsupported, textElements: ["f", "v"]) {
+    try OOXMLSourceXML.scan(
+      data, unsupported: unsupported, textElements: labels ? ["f", "v", "t"] : ["f", "v"]
+    ) {
       e, ancestors, closing in
       let depth = ancestors.count
       if !closing {
@@ -264,6 +269,7 @@ private struct FormulaDocument {
           address = Address(sheet: s, row: row - 1, column: column)
           value = nil
           formula = nil
+          inlineLabel = nil
         case "f", "v":
           guard depth == 4, ancestors.last?.name == "c", e.attributes.isEmpty else {
             throw unsupported
@@ -277,6 +283,13 @@ private struct FormulaDocument {
           if ancestors.last?.name == "v" || ancestors.last?.name == "f" { throw unsupported }
         }
         return
+      }
+      if labels, e.name == "t", address != nil {
+        guard depth == 5, ancestors.last?.name == "is", e.namespace == main, inlineLabel == nil
+        else {
+          throw Failure.unsupported("Use plain inline text labels in chart workbooks")
+        }
+        inlineLabel = SpreadsheetMLText.decode(e.text)
       }
       if e.name == "f" {
         guard value == nil, formula == nil, !e.text.isEmpty, e.text.utf8.count <= 2048 else {
@@ -294,7 +307,9 @@ private struct FormulaDocument {
       guard kind == "n" || formula == nil else { throw unsupported }
       let cell: A.Cell
       switch kind {
-      case "inlineStr", "s": cell = .text("")
+      case "inlineStr", "s":
+        guard !labels || (kind == "inlineStr" && inlineLabel != nil) else { throw unsupported }
+        cell = .text(inlineLabel ?? "")
       case "b":
         guard value == "0" || value == "1" else { throw unsupported }
         cell = .boolean(value == "1")
@@ -343,10 +358,10 @@ private struct FormulaDocument {
       var parser = try LocalFormula(source, at: a, names: names, calculating: false) { _, _ in nil }
       book.sheets[a.sheet].rows[a.row][a.column] = .calculated(try parser.translated(shift))
     }
-    return try apply([])
+    return try apply([], shift: shift)
   }
 
-  mutating func apply(_ changes: [A.FormulaEdit]) throws -> Data {
+  mutating func apply(_ changes: [A.FormulaEdit], shift: GridShift? = nil) throws -> Data {
     var pending: [Address: A.FormulaEdit] = [:]
     for edit in changes {
       let sheetName = edit.sheet.lowercased()
@@ -393,7 +408,12 @@ private struct FormulaDocument {
     for (index, changes) in edits.enumerated() where !changes.isEmpty {
       try parts.patch(package.sheets[index].partPath, changes)
     }
-    for path in charts { try parts.refreshChart(path, from: snapshot) }
+    if let shift {
+      var updater = GridChart(book: snapshot, shift: shift)
+      for path in charts { try updater.update(path, in: &parts) }
+    } else {
+      for path in charts { try parts.refreshChart(path, from: snapshot) }
+    }
     let path = package.workbookPath
     if let source = parts.files[path],
       let update = try XLSXCellEditor.requestRecalculation(in: source)

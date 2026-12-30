@@ -36,7 +36,7 @@ extension XLSXCellEditor {
     var formulas = false
     for sheet in package.sheets where sheet.partPath != part {
       let other = try parts.xml(sheet.partPath)
-      try linked.visit(sheet.partPath, xml: other, package: package)
+      try linked.visit(sheet.partPath, xml: other, package: package, parts: parts)
       formulas = formulas || !other.all("f").isEmpty
       guard
         !other.elements.contains(where: {
@@ -48,10 +48,11 @@ extension XLSXCellEditor {
       else { throw unsupported }
     }
     let xml = try parts.xml(part)
-    try linked.visit(part, xml: xml, package: package)
+    try linked.visit(part, xml: xml, package: package, parts: parts)
     try linked.check()
     let allowed: Set<String> = [
-      "tableParts", "tablePart", "cols", "col", "sheetViews", "sheetView", "pane", "autoFilter",
+      "drawing", "tableParts", "tablePart", "cols", "col", "sheetViews", "sheetView", "pane",
+      "autoFilter",
       "worksheet", "f", "sheetData", "row", "c", "v", "is", "t", "r", "rPr", "b", "i", "u", "color",
       "rFont", "sz", "family", "charset", "scheme", "pageMargins", "sheetFormatPr", "dimension",
     ]
@@ -100,9 +101,16 @@ extension XLSXCellEditor {
     }
     let shift = GridShift(sheet: sheet, index: index, delta: delta, rows: rowChange)
     var changes = try shift.sheetMetadata(xml, width: width, height: rows.count)
-    let headerStyles = try shift.updateTables(
+    let tables = try shift.updateTables(
       linked.tables[part] ?? [], parts: &parts, width: width,
       height: rows.count, values: values, source: xml)
+    if let drawing = linked.drawings[part] {
+      try shift.moveChartAnchors(drawing, parts: &parts)
+    }
+    let adjacentRow = min(index, rows.count)
+    let rowTables = tables.regions.filter {
+      rowChange && index > $0.rows.lowerBound && $0.rows.contains(adjacentRow)
+    }
     var budget = 8_000_000
     func literal(_ cell: Authoring.Cell, _ column: Int, _ row: Int) throws -> String {
       switch cell {
@@ -111,12 +119,19 @@ extension XLSXCellEditor {
       }
       var fragment = try cell.xml(
         XLSXExporter.columnName(column) + String(row), header: false, includeStyle: false)
-      // Use an existing header style rather than assuming the author's style IDs.
-      if let sourceColumn = headerStyles[row] {
-        let adjacent = cells[(row - 1) * width + sourceColumn - 1]
-        if let style = adjacent.attributes["s"].flatMap(UInt32.init) {
-          fragment = "<c s=\"\(style)\"" + fragment.dropFirst(2)
+      // Inherit only the style ID, never a neighboring formula or value.
+      var template: PartXML.Element?
+      if let sourceColumn = tables.headers[row] {
+        template = cells[(row - 1) * width + sourceColumn - 1]
+      } else if rowTables.contains(where: { $0.columns.contains(column) }) {
+        let next = cells[(adjacentRow - 1) * width + column - 1]
+        switch (cell, next.attributes["t"] ?? "n") {
+        case (.number, "n"), (.text, "inlineStr"), (.boolean, "b"): template = next
+        default: break
         }
+      }
+      if let style = template?.attributes["s"].flatMap(UInt32.init) {
+        fragment = "<c s=\"\(style)\"" + fragment.dropFirst(2)
       }
       budget -= fragment.utf8.count
       guard budget >= 0 else { throw Authoring.Failure.limit("Inserted values exceed 8 MB") }
@@ -126,8 +141,14 @@ extension XLSXCellEditor {
       let point = index > rows.count ? body.body.upperBound : rows[index - 1].range.lowerBound
       let content = try values.enumerated().map { try literal($0.element, $0.offset + 1, index) }
         .joined()
+      var height = ""
+      if !rowTables.isEmpty, let h = rows[adjacentRow - 1].attributes["ht"].flatMap(Double.init),
+        h > 0, h <= 409
+      {
+        height = " ht=\"\(h)\" customHeight=\"1\""
+      }
       changes.append(
-        .init(range: point..<point, replacement: "<row r=\"\(index)\">\(content)</row>"))
+        .init(range: point..<point, replacement: "<row r=\"\(index)\"\(height)>\(content)</row>"))
     }
     for (offset, row) in rows.enumerated() {
       try Task.checkCancellation()
@@ -173,7 +194,9 @@ extension XLSXCellEditor {
     }
     try parts.patch(part, changes)
     let output = try parts.data()
-    guard formulas || !xml.all("f").isEmpty || !linked.tables.values.allSatisfy({ $0.isEmpty })
+    guard
+      formulas || !linked.drawings.isEmpty || !xml.all("f").isEmpty
+        || !linked.tables.values.allSatisfy({ $0.isEmpty })
     else { return output }
     return try Authoring.translateGrid(shift, in: output)
   }

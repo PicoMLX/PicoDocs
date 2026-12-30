@@ -8,7 +8,8 @@ struct GridParts {
     "Use local worksheet relationships with no shared, external or unreferenced objects")
   private var objects: [String: String] = [:]
   private var relationships: Set<String> = []
-  var tables: [String: [String]] = [:]
+  private(set) var drawings: [String: String] = [:]
+  private(set) var tables: [String: [String]] = [:]
 
   private static func links(_ owner: String) -> String {
     let path = owner as NSString
@@ -17,12 +18,17 @@ struct GridParts {
   }
 
   init(_ parts: AuthoringParts, package: SpreadsheetPackage) throws {
+    let kinds = [
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml": "table",
+      "application/vnd.openxmlformats-officedocument.drawing+xml": "drawing",
+      "application/vnd.openxmlformats-officedocument.drawingml.chart+xml": "chart",
+    ]
     for e in try parts.xml(AuthoringParts.types).elements
     where ["Default", "Override"].contains(e.name) {
       guard let type = e.attributes["ContentType"]?.lowercased() else { throw Self.unsupported }
-      if type == "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml" {
+      if let kind = kinds[type] {
         guard e.name == "Override", let path = e.attributes["PartName"], path.hasPrefix("/"),
-          objects.count < 256, objects.updateValue("table", forKey: String(path.dropFirst())) == nil
+          objects.count < 256, objects.updateValue(kind, forKey: String(path.dropFirst())) == nil
         else { throw Self.unsupported }
       } else if [
         "chart", "drawing", "table", "pivot", "externallink", "macroenabled",
@@ -78,7 +84,9 @@ struct GridParts {
     return paths
   }
 
-  mutating func visit(_ path: String, xml: PartXML, package: SpreadsheetPackage) throws {
+  mutating func visit(
+    _ path: String, xml: PartXML, package: SpreadsheetPackage, parts: AuthoringParts
+  ) throws {
     let entries = xml.all("tablePart")
     if !entries.isEmpty || !xml.all("tableParts").isEmpty {
       let list = try xml.one("tableParts")
@@ -89,9 +97,22 @@ struct GridParts {
         })
       else { throw Self.unsupported }
     }
-    let references = entries.map { ($0, "table") }
+    let drawing = xml.all("drawing")
+    guard drawing.count <= 1, drawing.allSatisfy({ $0.namespace == Self.main }) else {
+      throw Self.unsupported
+    }
+    let references = entries.map { ($0, "table") } + drawing.map { ($0, "drawing") }
     let linked = try resolve(path, references: references, package: package)
-    tables[path] = Array(linked.keys).sorted()
+    tables[path] = linked.filter { $0.value == "table" }.keys.sorted()
+    for (file, kind) in linked where kind == "drawing" {
+      let drawing = try parts.xml(file)
+      let charts = drawing.elements.filter { $0.name == "chart" }
+      guard !charts.isEmpty, charts.count <= 64,
+        charts.allSatisfy({ $0.namespace == GridChart.namespace })
+      else { throw Self.unsupported }
+      _ = try resolve(file, references: charts.map { ($0, "chart") }, package: package)
+      drawings[path] = file
+    }
   }
 
   func check() throws {
