@@ -113,3 +113,42 @@ extension EditPlanTests {
     #expect(try A.inspectForPlan(bytes, format: format).format == format)
   }
 }
+
+extension EditPlanTests {
+  @Test func discoverableSteps() throws {
+    for capability in A.capabilities {
+      let format = capability.format
+      let examples = try A.EditPlan.examples(for: format)
+      if !([A.Format.docx, .pptx, .xlsx, .pdf] + A.EditPlan.textFormats).contains(format) {
+        #expect(examples.isEmpty)
+        continue
+      }
+      var names = Set<String>()
+      for example in examples {
+        let data = Data(example.utf8)
+        let item = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let name = try #require(item.keys.first)
+        names.insert(name)
+        let json = #"{"version":1,"format":"\#(format.rawValue)","steps":[\#(example)]}"#
+        let decoded = try JSONDecoder().decode(A.EditPlan.self, from: Data(json.utf8))
+        #expect(decoded.steps.count == 1)
+      }
+      let expected = format == .xlsx ? ["grid", "office", "formulas"] : capability.edit.filter { $0 != "office" }
+      #expect(names == Set(expected))
+      #expect(try JSONEncoder().encode(examples).count < 2048)
+    }
+  }
+
+  @Test func examplesRespectWorkbookCaches() throws {
+    let sheet = A.Sheet("Data", rows: [[.text("Item"), .text("Cost"), .text("Total")],
+                                      [.text("A"), .number(1), .calculated("B2*2")]])
+    let data = try A.xlsx(.init([sheet]))
+    let context = try A.editContext(in: data, format: .xlsx)
+    let examples = try #require(context.stepExamples)
+    #expect(!examples.contains { $0.contains("worksheetText") })
+    let update = try #require(examples.first { $0.contains(#""number""#) && $0.contains(#""office""#) })
+    let json = #"{"version":1,"format":"xlsx","steps":[\#(update)]}"#
+    let revised = try A.execute(planJSON: Data(json.utf8), on: data, format: .xlsx)
+    #expect(try A.worksheetTargets(in: revised).0.last?.cached == 4)
+  }
+}
