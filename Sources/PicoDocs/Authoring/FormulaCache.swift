@@ -1,8 +1,8 @@
 import Foundation
 
 extension Authoring.Workbook {
-  func resolvingStoredFormulas() throws -> Self {
-    try FormulaCache(self, stored: true).resolve()
+  func resolvingStoredFormulas(tables: TableReferences) throws -> Self {
+    try FormulaCache(self, stored: true, tables: tables).resolve()
   }
 
   /// Return an export snapshot. Retain the original workbook for future recalculation.
@@ -18,14 +18,16 @@ private final class FormulaCache {
   typealias Address = LocalFormula.Address
   typealias Failure = Authoring.Failure
   private var book: Authoring.Workbook
+  private let tables: TableReferences
   private var names: [String: Int] = [:]
   private var remaining = 2_000_000
   private var sourceBudget = 16_000_000
   private var bounds: [(width: Int, height: Int)] = []
   private var projection = 1_000_000
 
-  init(_ book: Authoring.Workbook, stored: Bool = false) throws {
+  init(_ book: Authoring.Workbook, stored: Bool = false, tables: TableReferences? = nil) throws {
     self.book = book
+    self.tables = try tables ?? TableReferences(book)
     guard (1...64).contains(book.sheets.count) else { throw Failure.limit("Use 1–64 worksheets") }
     for (index, sheet) in book.sheets.enumerated() {
       let name = sheet.name
@@ -81,7 +83,9 @@ private final class FormulaCache {
   ) throws -> LocalFormula {
     sourceBudget -= source.utf8.count
     guard sourceBudget >= 0 else { throw Failure.limit("Formula processing exceeds 16 MB") }
-    return try LocalFormula(source, at: address, names: names, calculating: calculating) {
+    return try LocalFormula(
+      source, at: address, names: names, calculating: calculating, tables: tables
+    ) {
       target, aggregate in
       self.remaining -= 1
       guard self.remaining >= 0 else { throw Failure.limit("Too many formula references") }
