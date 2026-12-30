@@ -137,7 +137,7 @@ extension Authoring.Cell {
         throw Authoring.Failure.limit("Cell \(address) exceeds 32,767 characters")
       }
       type = "inlineStr"
-      value = "<is><t xml:space=\"preserve\">\(escape(SpreadsheetMLText.encode(string)))</t></is>"
+      value = "<is><t xml:space=\"preserve\">\(SpreadsheetMLText.literal(string))</t></is>"
     case .boolean(let flag):
       type = "b"
       value = "<v>\(flag ? 1:0)</v>"

@@ -100,7 +100,7 @@ extension Authoring {
           Set(labels.map { $0.lowercased() }).count == count
         else { throw Failure.invalid("Tables need unique text headers and at least one data row") }
         let columns = labels.enumerated().map {
-          #"<tableColumn id="\#($0.offset+1)" name="\#(OOXMLPackageWriter.escapeAttribute(SpreadsheetMLText.encode($0.element)))"/>"#
+          #"<tableColumn id="\#($0.offset+1)" name="\#(SpreadsheetMLText.attribute($0.element))"/>"#
         }.joined()
         let table =
           #"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="\#(i)" name="Table\#(i)" displayName="Table\#(i)" ref="\#(range)" totalsRowShown="0"><autoFilter ref="\#(range)"/><tableColumns count="\#(count)">\#(columns)</tableColumns><tableStyleInfo name="TableStyleMedium4" showRowStripes="1"/></table>"#
