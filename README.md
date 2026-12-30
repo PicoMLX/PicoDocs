@@ -5,7 +5,9 @@ A Swift package for importing and converting documents for Large Language Models
 ## Offline creation and editing
 
 See [Authoring](docs/authoring.md) for the Swift and JSON APIs, local assets, slide layouts,
-reports, spreadsheets, searchable PDF and experimental Keynote X support. Use
+reports, spreadsheets and searchable PDF. Experimental writers create native Pages,
+Numbers and Keynote files from blank starters bundled in the package. Keynote X
+is a separate interchange option for newer apps. Use
 `Authoring.capabilities` for runtime discovery. The format table below describes the
 original converter and exporter APIs.
 
@@ -124,7 +126,7 @@ let data = try PicoDocsEngine.write(result, to: .docx)
 
 Notes:
 - **DOCX/XLSX/PPTX** writers generate OOXML (ZIP + XML). **RTF** uses `NSAttributedString` through AppKit or UIKit. RTF title and author metadata require AppKit.
-- To create a document for Pages or Keynote, generate a DOCX or PPTX and open it in the corresponding app.
+- For native files, use the experimental [Authoring API](docs/authoring.md#new-native-packages-without-caller-templates-experimental). For rich content and broader interoperability, generate DOCX, XLSX or PPTX.
 - Custom or additional writers can be registered via `DocumentExporterRegistry`,
   mirroring `DocumentConverterRegistry` on the import side.
 

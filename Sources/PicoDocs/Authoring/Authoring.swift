@@ -135,6 +135,9 @@ public enum Authoring {
       self.theme = theme
     }
     public init(markdown: String, theme: Theme? = nil) throws {
+      try self.init(markdown: markdown, theme: theme, nativeBullets: false)
+    }
+    init(markdown: String, theme: Theme? = nil, nativeBullets: Bool) throws {
       try checkText(markdown, limit: 4_000_000)
       let result = ConverterResult(sections: [DocumentSection(markdown: markdown)])
       try OfficeDocumentBlocks.validateInput(result)
@@ -150,7 +153,14 @@ public enum Authoring {
               guard image == nil else { throw Failure.invalid("Use one image per Markdown slide") }
               image = Picture(source, fit: .cover)
             } else {
-              lines.append((paragraph.ordered == nil ? "" : "• ") + paragraph.text)
+              // The native Keynote title-and-bullets master adds its own glyph.
+              let marker: String
+              switch paragraph.ordered {
+              case true: marker = "\(paragraph.number). "
+              case false: marker = nativeBullets ? "" : "• "
+              case nil: marker = ""
+              }
+              lines.append(marker + paragraph.text)
             }
           }
           return Slide(

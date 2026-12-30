@@ -35,7 +35,8 @@ extension Authoring {
         .pages, create: ["document", "markdown"], edit: ["equalLengthASCII"],
         experimental: ["document", "markdown", "nativeTemplate", "replacePhrase", "simpleBody"]),
       .init(
-        .key, edit: ["equalLengthASCII"], experimental: ["nativeTemplate", "singleRunUnicode"]),
+        .key, create: ["presentation", "markdown"], edit: ["equalLengthASCII"],
+        experimental: ["presentation", "markdown", "nativeTemplate", "singleRunUnicode"]),
       .init(
         .numbers, create: ["workbook", "markdown"], edit: ["number", "plainText"],
         experimental: ["workbook", "markdown", "nativeTemplate", "date", "boolean"]),
@@ -79,6 +80,8 @@ extension Authoring {
     case (.numbers, .markdown(let value)): return try numbers(.init(markdown: value))
     case (.xlsx, .workbook(let book)): return try xlsx(book)
     case (.pptx, .presentation(let deck)): return try pptx(deck, assets: assets)
+    case (.key, .presentation(let deck)): return try keynote(deck)
+    case (.key, .markdown(let value)): return try keynote(.init(markdown: value, nativeBullets: true))
     case (.keyx, .presentation(let deck)): return try keyx(deck, assets: assets)
     case (.pptx, .markdown(let value)): return try pptx(.init(markdown: value), assets: assets)
     case (.xlsx, .markdown(let value)): return try xlsx(.init(markdown: value))
