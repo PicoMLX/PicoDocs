@@ -62,7 +62,10 @@ extension XLSXCellEditor {
       let other = try parts.xml(sheet.partPath)
       guard
         !other.elements.contains(where: {
-          ["f", "formula", "formula1", "formula2", "hyperlink", "extLst"].contains($0.name)
+          [
+            "f", "formula", "formula1", "formula2", "hyperlink", "extLst",
+            "dataConsolidate", "dataRefs", "dataRef",
+          ].contains($0.name)
         })
       else { throw unsupported }
     }
