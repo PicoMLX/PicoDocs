@@ -24,11 +24,40 @@ extension XLSXCellEditor {
         ["definedNames", "workbookProtection", "externalReferences", "pivotCaches", "extLst"]
           .contains($0.name)
       }),
-      !parts.files.keys.contains(where: {
-        $0.hasSuffix(".bin") || $0.hasPrefix("xl/charts/") || $0.hasPrefix("xl/tables/")
-          || $0.hasPrefix("xl/drawings/") || $0.hasPrefix("xl/worksheets/_rels/")
-      })
+      workbook.elements.filter({ $0.name == "sheet" }).count == package.sheets.count
     else { throw unsupported }
+
+    // A chart, table or drawing can live anywhere in an OPC package. Reject
+    // reference-bearing content types even in parts with nonstandard names.
+    let contentTypes = try parts.xml("[Content_Types].xml")
+    for declaration in contentTypes.elements
+    where ["Default", "Override"].contains(declaration.name) {
+      guard let type = declaration.attributes["ContentType"]?.lowercased(),
+        ![
+          "chart", "drawing", "table", "pivot", "externallink", "macroenabled",
+          "vbaproject", "calcchain", "comments",
+        ].contains(where: { type.contains($0) })
+      else { throw unsupported }
+    }
+    // A simple workbook only needs the package and workbook relationship
+    // parts. Reject worksheet relationships, even for relocated worksheets.
+    let path = package.workbookPath as NSString
+    let base = path.deletingLastPathComponent
+    let workbookRels =
+      (base.isEmpty ? "" : base + "/") + "_rels/" + path.lastPathComponent + ".rels"
+    for path in parts.files.keys {
+      guard !path.lowercased().hasSuffix(".bin") else { throw unsupported }
+      guard path.lowercased().hasSuffix(".rels") else { continue }
+      guard path == "_rels/.rels" || path == workbookRels else { throw unsupported }
+      for link in try parts.xml(path).elements where link.name == "Relationship" {
+        guard let type = link.attributes["Type"]?.split(separator: "/").last,
+          [
+            "officeDocument", "core-properties", "extended-properties", "custom-properties",
+            "worksheet", "styles", "theme",
+          ].contains(String(type))
+        else { throw unsupported }
+      }
+    }
     for sheet in package.sheets where sheet.partPath != part {
       let other = try parts.xml(sheet.partPath)
       guard
