@@ -2,7 +2,8 @@ import Foundation
 
 struct ChartWriter {
   let sheet: Authoring.Sheet, chart: Authoring.Chart, theme: Authoring.Theme
-  init(_ sheet: Authoring.Sheet, chart: Authoring.Chart, theme: Authoring.Theme) throws {
+  private let namedSeries: Bool
+  init(_ sheet: Authoring.Sheet, chart: Authoring.Chart, theme: Authoring.Theme, namedSeries: Bool = false) throws {
     try Authoring.checkText(chart.title, limit: 256)
     guard (chart.additionalValues?.count ?? 0) <= 5 else {
       throw Authoring.Failure.limit("Use at most six chart series")
@@ -22,7 +23,8 @@ struct ChartWriter {
       throw Authoring.Failure.invalid(
         "Chart needs 1–1000 text labels and 1–6 distinct numeric columns")
     }
-    if columns.count > 1 {
+    self.namedSeries = namedSeries || columns.count > 1
+    if self.namedSeries {
       // Category text is copied into every series cache. Reserve headroom
       // below the chart XML part limit for point markup and numeric caches.
       let bytes = sheet.rows.dropFirst().reduce(0) {
@@ -82,7 +84,7 @@ struct ChartWriter {
     let categories = points(chart.labels, "str")
     let series = columns.enumerated().map { i, column in
       var heading = ""
-      if multi {
+      if namedSeries {
         let reference =
           "'" + sheet.name.replacingOccurrences(of: "'", with: "''") + "'!$"
           + XLSXExporter.columnName(column) + "$1"
@@ -97,7 +99,7 @@ struct ChartWriter {
         #"<c:ser><c:idx val="\#(i)"/><c:order val="\#(i)"/>\#(heading)<c:spPr>\#(style)</c:spPr>\#(marker)<c:cat>\#(categories)</c:cat><c:val>\#(points(column,"num"))</c:val></c:ser>"#
     }.joined()
     let legend =
-      multi ? #"<c:legend><c:legendPos val="b"/><c:layout/><c:overlay val="0"/></c:legend>"# : ""
+      namedSeries ? #"<c:legend><c:legendPos val="b"/><c:layout/><c:overlay val="0"/></c:legend>"# : ""
     // Apple importers may suppress both axes when tick-label position
     // and axis visibility are left implicit.
     let size = embedded ? 1600 : 1100
@@ -153,7 +155,8 @@ extension Authoring {
         rows.append([.text(labels[i])] + series.map { .number($0.values[i]) })
       }
       let chart = Chart(title, additionalValues: more.indices.map { $0 + 3 })
-      return try ChartWriter(.init("Series", rows: rows), chart: chart, theme: theme)
+      return try ChartWriter(
+        .init("Series", rows: rows), chart: chart, theme: theme, namedSeries: firstSeries != nil)
     }
   }
 }

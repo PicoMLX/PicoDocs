@@ -43,10 +43,12 @@ extension AuthoringParts {
     }
     let series = chart.all("c:ser", in: try chart.one("c:barChart"))
     let selected = seriesNumber ?? 1
+    // Legacy one-series charts omit the worksheet header reference.
+    let named = series.count > 1 || series.first.map { !chart.all("c:tx", in: $0).isEmpty } == true
     guard links == 2, (1...6).contains(series.count), selected > 0, selected <= series.count,
       series.count == 1 || seriesNumber != nil,
       chart.all("c:ser").count == series.count,
-      chart.all("c:f").count == (series.count == 1 ? 2 : 3 * series.count),
+      chart.all("c:f").count == (named ? 3 : 2) * series.count,
       chart.all("c:extLst").isEmpty, chart.elements.count <= 6000
     else { throw invalid }
     let inputs = try Authoring.formulaTargets(in: data)
@@ -72,7 +74,7 @@ extension AuthoringParts {
         try chart.one("c:f", in: chart.one("c:cat", in: item)).text
           == "'Series'!$A$2:$A$\(points.count+1)"
       else { throw invalid }
-      if series.count > 1 {
+      if named {
         guard try chart.one("c:f", in: chart.one("c:tx", in: item)).text == "'Series'!$\(column)$1"
         else { throw invalid }
       }

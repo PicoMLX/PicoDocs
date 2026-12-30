@@ -76,7 +76,9 @@ extension AuthoringParts {
     return (media, id)
   }
 
-  mutating func wordPicture(_ edit: Authoring.WordEdit, assets: Authoring.Assets) throws {
+  mutating func wordPicture(
+    _ edit: Authoring.WordEdit, assets: Authoring.Assets, expectedMarker: String? = nil
+  ) throws {
     let path = WordEditor.documentPath
     let xml = try xml(path)
     let index = try WordBlocks(xml)
@@ -116,6 +118,15 @@ extension AuthoringParts {
         guard index.bodyCount > 1 else { throw Failure.invalid("Keep at least one body block") }
         return try patch(path, [.init(range: image.paragraph.range, replacement: "")])
       }
+      // A relationship can stay unchanged when an author reassigns a template field.
+      if let expectedMarker {
+        guard let current = image.info.alt, current.utf8.elementsEqual(expectedMarker.utf8) else {
+          throw Failure.stale("Refresh the Word picture field")
+        }
+        if let alt = assets[key]?.alt, alt.contains("{{") || alt.contains("}}") {
+          throw Failure.invalid("Use a picture description without template markers")
+        }
+      }
       guard let w = image.extent.attributes["cx"].flatMap(UInt32.init),
         let h = image.extent.attributes["cy"].flatMap(UInt32.init), w > 0, h > 0
       else { throw Failure.unsupported("Unknown picture dimensions") }
@@ -126,7 +137,8 @@ extension AuthoringParts {
         edits.append(try xml.attribute("cx", String(size.0), on: element))
         edits.append(try xml.attribute("cy", String(size.1), on: element))
       }
-      if let label = media.asset.alt {
+      // Preserve ordinary descriptions by default, but consume a filled field marker.
+      if let label = media.asset.alt ?? expectedMarker.map({ _ in "" }) {
         if let range = OOXMLSourceXML.attribute("descr", on: image.metadata, in: xml.bytes) {
           edits.append(.init(range: range, replacement: alt(label)))
         } else {
