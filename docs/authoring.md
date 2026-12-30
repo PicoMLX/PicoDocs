@@ -128,3 +128,11 @@ Pass `{"format":"md","source":"# Inventory\n"}` for exact UTF-8 content or `{"fo
 | rtf | Markdown where AppKit or UIKit is present | experimental plain ASCII search within one top-level body run and Unicode replacement or paragraph append |
 
 The UTF-8 paths preserve an existing BOM and bytes outside the edit. Source edits operate on the underlying markup. Supply your own escaping and newlines. Source HTML is opaque untrusted data and should never be served as trusted web content. Markdown HTML export rejects image references. XML and JSON syntax checks do not validate a schema. Delimited files use double-quote escaping, rectangular rows and at most 250,000 fields. Formula-like cells are rejected as a precaution. Prefer typed XLSX literals for spreadsheet consumers. Input and output text are capped at 8 MB, Markdown input at 4 MB. RTF patches accept simple documents up to 4 MB without fields, pictures or embedded objects. Keep originals.
+
+### New native packages without caller templates (experimental)
+
+Use `Authoring.create(.init(.pages, .markdown("# Results\n\nRevenue rose.")))` or `Authoring.pages(document)`. The library starts from a read-only resource and generates a new flat ZIP with a fresh document identity and native IWA content. No installed apps, scripts, network or caller template are required. Each output has an independent version and private ID. The existing template and editing APIs remain available. Creation operations marked in both `create` and `experimental` are available for testing. Verify in your target app before deploying.
+
+Pages supports up to 10,000 paragraphs and 2 MB, built-in title and heading styles, body text, literal code and lists with text markers. Inline Markdown is projected to plain text. An empty Document creates a blank file. Use DOCX for rich inline styles, links, custom themes, headers, footers, page breaks, tables and images.
+
+The bundled Letter.iwaseed uses the [cupertino-files blank Pages document](https://github.com/den-frie-vilje/cupertino-files/tree/949c4bb2a95793c92a4e82c7dd1077d1a5abf446/data/blanks) at revision 949c4bb, with its MIT notice in NativeResources. The source file reports format version 14.4.1. Version stamps are not proof of application compatibility.

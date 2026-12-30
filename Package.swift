@@ -36,6 +36,7 @@ let package = Package(
             ],
             resources: [
                 .process("Localizable.xcstrings"),
+                .copy("NativeResources"),
             ]
         ),
         .testTarget(
