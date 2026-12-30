@@ -235,3 +235,34 @@ extension AuthoringTests {
     }
   }
 }
+extension AuthoringTests {
+  @Test func existingGrid() throws {
+    let original = try A.xlsx(
+      .init([
+        .init(
+          "Grid", rows: [[.text("A"), .text("B")], [.number(1), .number(2, format: .currency)]]),
+        .init("Other", rows: [[.text("Other")]]),
+      ]))
+    var data = original
+    func change(_ operation: A.GridEdit) throws {
+      data = try A.apply(.grid(sheet: "Grid", change: operation), to: data)
+    }
+    try change(.insertRow(2, [.text("C"), .text("D")]))
+    try change(.insertColumn(1, [.text("新"), .boolean(true), .number(3)]))
+    let cell = XLSXCellEditor.Address(sheetName: "Grid", cell: "C3")
+    #expect(try XLSXCellEditor().value(at: cell, in: data) == .number(2))
+    #expect(try Self.part(data, "xl/worksheets/sheet1.xml").contains("C3\" s=\"1\""))
+    try change(.removeRow(2))
+    try change(.removeColumn(1))
+    for i in 1...2 {
+      let path = "xl/worksheets/sheet\(i).xml"
+      #expect(try Self.part(data, path) == Self.part(original, path))
+    }
+    #expect(throws: (any Error).self) { try change(.removeColumn(Int.min)) }
+    let workbook = try A.xlsx(
+      .init([.init("Grid", rows: [[.number(1), .formula("A1", cached: 1)]])]))
+    #expect(throws: A.Failure.self) {
+      try A.apply(.grid(sheet: "Grid", change: .removeColumn(1)), to: workbook)
+    }
+  }
+}
