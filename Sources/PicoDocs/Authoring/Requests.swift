@@ -24,7 +24,7 @@ extension Authoring {
   }
   public static var capabilities: [Capability] {
     var result: [Capability] = [
-      .init(.docx, create: ["document", "markdown"], edit: ["office", "replace", "append", "paragraph", "insertAfter", "removeParagraph", "cell", "insertRow", "removeRow", "picture", "replacePicture", "removePicture"],
+      .init(.docx, create: ["document", "markdown"], edit: ["office", "style", "header", "footer", "replace", "append", "paragraph", "insertAfter", "removeParagraph", "cell", "insertRow", "removeRow", "picture", "replacePicture", "removePicture"],
         inspect: ["paragraph", "tableCell", "picture"]),
       .init(.xlsx, create: ["workbook", "markdown"], edit: ["office", "literalCell", "literalGrid", "formulaGrid", "tableGrid", "chartGrid", "sharedStringsGrid", "structuredReferences", "sparseGrid", "multiSeriesGrid", "formulas"],
         inspect: ["number", "formula", "worksheetText"]),
@@ -33,7 +33,7 @@ extension Authoring {
         .pptx, create: ["presentation", "markdown"],
         edit: [
           "office", "replace", "move", "duplicate", "remove", "append", "picture", "replacePicture", "cell",
-          "notes", "masterFooter",
+          "notes", "masterFooter", "chartValue",
         ], inspect: ["slideText"]),
       .init(
         .keyx, create: ["presentation", "markdown"],

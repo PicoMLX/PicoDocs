@@ -55,3 +55,9 @@ Decode as `Authoring.EditPlan`, or construct one with a format and typed edits. 
 Steps use the Codable WordEdit, SlideEdit, PDFEdit or TextChange payload directly. For example, append a paragraph with `{"append":{"_0":"New paragraph"}}`. XLSX accepts grid, formulas and guarded office edits. This intentionally excludes the low-level literal editor that can bypass cache checks. Source formats are TXT, MD, CSV, TSV, XML, JSON and HTML. Use only local asset keys. These operations do not sanitize content.
 
 Use at most 16 steps and 1 MB of JSON. Input and intermediate files are capped at 32 MiB each and 128 MiB cumulative input across steps. Individual editors enforce additional limits. Validation performs the same work as editing. For a single immediate save, execute once in memory and publish the returned bytes.
+
+### Additional Word and PowerPoint steps
+
+- Word `{"style":{"paragraph":1,"expected":"Decision","style":"Heading2"}}` selects an existing paragraph style by ID. Inspect the first 64 paragraph style IDs in the edit context. Run formatting takes precedence over inherited properties.
+- Word `{"header":{"expected":"Draft","text":"Approved"}}` and `footer` update a single default header or footer with one text run. Keep page numbers and paragraph styling. For PicoDocs files omit the three spaces reserved before the page number when quoting the old label.
+- PowerPoint `{"chartValue":{"slide":1,"point":2,"expected":14,"value":34}}` updates a numeric point in a PicoDocs single-series column chart. Both the embedded Series workbook and the chart cache must agree. A duplicated slide sharing the same chart requires an independent chart before editing.

@@ -11,6 +11,7 @@ extension Authoring {
     case picture(slide: Int, image: Picture)
     case replacePicture(slide: Int, number: Int, asset: String)
     case cell(slide: Int, table: Int, row: Int, column: Int, expected: String, value: String)
+    case chartValue(slide: Int, point: Int, expected: Double, value: Double)
     case masterFooter(expected: String, text: String)
     case notes(slide: Int, text: String)
   }
@@ -86,6 +87,8 @@ extension PowerPointTextEditor {
     else { throw EditError.unsupportedPresentation }
     switch edit {
     case .replace: throw EditError.staleRun
+    case .chartValue(let index, let point, let old, let value):
+      try parts.chartPoint(at(index).path, point: point, expected: old, value: value)
     case .masterFooter(let expected, let text):
       try OfficeMaster.validateFooter(text)
       let path = "ppt/slideMasters/slideMaster1.xml"

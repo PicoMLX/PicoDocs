@@ -12,6 +12,8 @@ extension Authoring {
     public var pictures: Int?
     public var tables: Int?
     public var hasNotes: Bool?
+    public var charts: Int?
+    public var paragraphStyles: [String]?
     public var sheets: [String]?
     public var hasFormulas: Bool?
     public var example: String?
@@ -39,6 +41,7 @@ extension Authoring {
         let path = deck.slides[slide - 1].path
         let xml = try parts.xml(path)
         result.slide = slide
+        result.charts = xml.all("c:chart").count
         result.pictures = xml.all("p:pic").count
         result.tables = xml.all("a:tbl").count
         result.hasNotes =
@@ -46,7 +49,11 @@ extension Authoring {
       }
       result.example = #"{"notes":{"slide":1,"text":"Discuss costs"}}"#
     case .docx:
-      let xml = try wordParts(data).xml(WordEditor.documentPath)
+      let parts = try wordParts(data)
+      let xml = try parts.xml(WordEditor.documentPath)
+      if parts.files["word/styles.xml"] != nil {
+        result.paragraphStyles = try parts.paragraphStyles().prefix(64).map { $0 }
+      }
       result.tables = xml.all("w:tbl").count
       result.example = #"{"insertAfter":{"paragraph":1,"expected":"Draft","text":"Next"}}"#
     case .xlsx:

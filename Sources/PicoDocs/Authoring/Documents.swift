@@ -138,6 +138,9 @@ extension Authoring {
       ConverterResult(sections: sections), blocks: blocks, document: document)
   }
   public enum WordEdit: Codable, Sendable {
+    case style(paragraph: Int, expected: String, style: String)
+    case header(expected: String, text: String)
+    case footer(expected: String, text: String)
     case replace(find: String, with: String)
     case append(String)
     case paragraph(number: Int, expected: String, text: String)
@@ -165,6 +168,12 @@ extension Authoring {
   public static func editWord(_ edit: WordEdit, in data: Data, assets: Assets) throws -> Data {
     var parts = try wordParts(data)
     switch edit {
+    case .style(let number, let expected, let style):
+      try parts.setParagraphStyle(number, expected: expected, style: style)
+    case .header(let old, let new):
+      try parts.setFurniture("header", expected: old, text: new)
+    case .footer(let old, let new):
+      try parts.setFurniture("footer", expected: old, text: new)
     case .insertRow(let table,let row,let expected,let values):
       try parts.changeRow(table:table,row:row,expected:expected,insert:values)
     case .removeRow(let table,let row,let expected):
