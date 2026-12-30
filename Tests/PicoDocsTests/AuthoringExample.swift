@@ -221,6 +221,24 @@
         #expect(!file.isEmpty)
         files[name] = file
       }
+      // Review an actual edit to the exported package. The added quote moves
+      // a formula row and expands the table and chart. A new column shifts
+      // the original amount references without changing their meaning.
+      let costs = try #require(files["Costs.xlsx"])
+      let expanded = try A.apply(.grid(sheet: "Comparison", change: .insertRow(4, [
+        .text("Compact"), .number(1450), .number(0.34), .number(275),
+        .number(24), .number(250), .number(3), .number(0)
+      ])), to: costs)
+      let calculated = try A.editFormulas([
+        .init(sheet: "Comparison", cell: "H4", expected: .number(0),
+              value: .formula("B4+(C4*E4*F4+D4)*G4"))
+      ], in: expanded)
+      let revised = try A.apply(.grid(sheet: "Comparison", change: .insertColumn(2, [
+        .text("Quote"), .text("A"), .text("B"), .text("C"), .text("D")
+      ])), to: calculated)
+      let totals = try A.formulaTargets(in: revised).filter { $0.cell.hasPrefix("I") }
+      #expect(totals.compactMap(\.cached).map { $0.rounded() } == [11760, 8020, 8395, 9110])
+      files["Costs-Revised.xlsx"] = revised
       let original = try #require(files["Recommendation.pdf"])
       files["Reviewed.pdf"] = try A.apply(
         .pdf(

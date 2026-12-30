@@ -27,8 +27,13 @@ struct ChartWriter {
     </xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>
     """#
   }
+  // XML normalizes literal CR to LF, unlike a character reference.
+  static func escape(_ value: String) -> String {
+    OOXMLPackageWriter.escape(value).replacingOccurrences(of: "\r", with: "&#13;")
+  }
+
   func xml(embedded: Bool = false) -> String {
-    let escape = OOXMLPackageWriter.escape
+    let escape = Self.escape
     func points(_ column: Int, _ kind: String) -> String {
       let letter = XLSXExporter.columnName(column)
       let reference =
@@ -47,7 +52,8 @@ struct ChartWriter {
     // Apple importers may suppress both axes when tick-label position
     // and axis visibility are left implicit.
     let size = embedded ? 1600 : 1100
-    let labels = #"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="\#(size)"/></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>"#
+    let labels =
+      #"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="\#(size)"/></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>"#
     let extra =
       embedded ? #"<c:externalData r:id="data"><c:autoUpdate val="0"/></c:externalData>"# : ""
     return #"""
