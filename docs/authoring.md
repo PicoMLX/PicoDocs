@@ -65,7 +65,7 @@ Apple describes [Keynote X](https://support.apple.com/guide/keynote/tana0d19882a
 
 * **Experimental Keynote X** uses the v1.0 package with JSON and embedded resources. Use `Authoring.keyx` and `editKeyx`. Boxes, backgrounds, notes and PNG/JPEG resources use Keynote objects. Tables use native rows and styled text cells. Plots use a native single-series column chart with an embedded data grid. Use KeynoteEdit.cell with one-based coordinates and expected text for a dense, unmerged literal table. Editing targets a unique substring inside a single text or text-run string. Structural edits target simple decks. JSON is serialized again with unknown keys retained. Avoid complex navigation, builds and shared identifiers. Append uses the default theme and requires 960 × 540.
 * **Experimental legacy edits** are explicit. Use `KeynoteTextEditor(experimentalUnicode: true)` for isolated single-run labels and `PagesEditor.replacingSimpleBody` for a single-style, single-line body. These rewrite the relevant protobuf lengths and reject indexed runs away from zero. Existing strict APIs retain their original defaults. Previews are not regenerated. Use `NumbersCellEditor.replacingScalar` for simple v5 Boolean and date literals with blank legacy records. This was tested against synthetic storage, not an app-created fixture with those cell types. Keep originals.
-* **Unsupported** operations include creating .pages, .numbers or .key files from scratch, unrestricted body reflow, adding native Numbers tables and writing native Numbers formulas. Use DOCX, XLSX and PPTX. No file extension substitution or installed application is involved.
+* **Unsupported** operations include unrestricted body reflow, adding tables to existing Numbers files and writing native Numbers formulas. Use DOCX, XLSX and PPTX. No file extension substitution or installed application is involved.
 
 ## One entry point for a local model
 
@@ -95,7 +95,7 @@ Set `PICODOCS_SAMPLE_DIRECTORY` to an existing output directory and run `swift t
 
 ### Experimental native templates
 
-Provide an existing flat ZIP package as an asset. The output is a modified native package. Treat the input template as part of the delivered document, including metadata, hidden content and potentially stale previews. Keep originals. This path cannot create a blank iWork file.
+Provide an existing flat ZIP package as an asset. The output is a modified native package. Treat the input template as part of the delivered document, including metadata, hidden content and potentially stale previews. Keep originals. For a new file, use a document, workbook, presentation or Markdown request instead.
 
 ```json
 {"format":"pages","nativeTemplate":{"asset":"brief","changes":[{"pages":{"find":"CLIENT_NAME","replacement":"株式会社ひかり"}}]}}
@@ -140,3 +140,15 @@ The bundled Letter.iwaseed uses the [cupertino-files blank Pages document](https
 Use `Authoring.numbers(workbook)` or a `numbers` request with one workbook or one Markdown table. A fresh table supports up to 256 rows, 64 columns and 4 MB of string data. Cells are editable native text, finite Decimal128 numbers, booleans or blanks. A sheet with `table: true` and two or more rows uses a header row. An empty workbook starts with one blank cell. Use XLSX for formulas, custom formatting, charts or multiple sheets.
 
 Grid.iwaseed is the [numbers-parser](https://github.com/masaccio/numbers-parser) 4.23.2 empty workbook (format version 14.1.1) with previews removed. Its license is included in NativeResources. No Python code is used at runtime.
+
+Use `Authoring.keynote(presentation)` or a `key` request with a presentation or Markdown for a traditional flat Keynote package. Slides.iwaseed was saved in Keynote 14.5 with one widescreen slide. The writer creates independent slide records, editable titles, body paragraphs and speaker notes. It uses one title-and-body layout for all text slides. An empty presentation creates one blank slide. Keep text short and check overflow in your target app. Limits are 100 slides, 2 MB total, 400 UTF-8 bytes for a single-line title, 4,096 for body text and 32,768 for notes per slide. Use PPTX for custom designs, pictures, tables or charts.
+
+Apple [introduced Keynote X import and export in Keynote 16.0](https://support.apple.com/guide/keynote/tan700f60676/mac). For recipients with older versions, choose `key` or PPTX. The experimental `keyx` format uses a separate ZIP/JSON interchange model. No version of Keynote is required to generate either format. Neither format guarantees fidelity in any particular app release.
+
+```swift
+let report = try Authoring.create(.init(.pages, .markdown("# Results\n\nRevenue rose.")))
+let costs = try Authoring.numbers(.init([.init("Costs", rows: [[.text("Plan A"), .number(45)]])]))
+let deck = try Authoring.keynote(.init([.init("Results", body: "Revenue rose.", notes: "Show Q1.")]))
+```
+
+To generate native examples on macOS, point `PICODOCS_NATIVE_EXAMPLES` at an existing output directory and run `swift test --filter NativeCreationTests`. This replaces Recommendation.pages, Costs.numbers and Decision.key in that directory.

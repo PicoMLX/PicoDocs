@@ -114,3 +114,55 @@ extension NativeCreationTests {
     #expect(ids.count == 6)
   }
 }
+
+extension NativeCreationTests {
+  @Test func keynote() async throws {
+    let deck = A.Presentation([
+      .init(
+        "Office coffee service", body: "24 cups per workday\nThree years of service",
+        notes: "Prices are illustrative."),
+      .init(
+        "Choose bean-to-cup",
+        body: "Equipment ceiling of $1,750\nThree-year savings of $3,740 over pods",
+        notes: "Compare the quotation to the budget."),
+      .init(
+        "Run a two-week trial", body: "Track cleaning time and queues\nConfirm service coverage",
+        notes: "Ask Facilities to obtain a written quote."),
+    ])
+    let data = try A.create(json: JSONEncoder().encode(A.Request(.key, .presentation(deck))))
+    try Self.sample(data, "Decision.key")
+    let editor = KeynoteTextEditor(experimentalUnicode: true)
+    let objects = try editor.textObjects(in: data)
+    #expect(objects.map(\.text) == deck.slides.map(\.title))
+    let label = try #require(objects.last)
+    let result = try editor.replacingText(in: label, with: "試用期間 ☕", in: data)
+    let parsed = try await PicoDocsEngine.convert(data: result, filename: "Deck.key")
+    #expect(parsed.markdown().contains("試用期間 ☕"))
+    #expect(parsed.markdown().contains("Confirm service coverage"))
+    #expect(try editor.textObjects(in: result).first?.text == deck.slides.first?.title)
+    #expect(throws: A.Failure.self) {
+      try A.keynote(.init([.init("Picture", image: .init("hero"))]))
+    }
+  }
+}
+
+extension NativeCreationTests {
+  @Test func nativeRequests() async throws {
+    let data = try A.create(.init(.key, .markdown("# Café ☕\n\n東京\n\n---\n\n# Conclusion\n\nFin")))
+    let result = try await PicoDocsEngine.convert(data: data, filename: "Demo.key")
+    #expect(result.markdown().contains("Café ☕"))
+    #expect(result.markdown().contains("東京"))
+    #expect(result.markdown().contains("Conclusion"))
+    let blank = try A.keynote(.init([]))
+    let archive = try AuthoringParts(blank)
+    #expect(archive.files.keys.filter { $0.hasPrefix("Index/Slide-") }.count == 1)
+    #expect(!archive.files.keys.contains { $0.hasPrefix("preview") })
+    let table = try A.create(
+      .init(.numbers, .markdown("| City | Cost |\n| --- | --- |\n| 東京 | 10 |")))
+    let imported = try await PicoDocsEngine.convert(data: table, filename: "Demo.numbers")
+    #expect(imported.markdown().contains("東京"))
+    #expect(throws: A.Failure.self) {
+      try A.keynote(.init(Array(repeating: .init("Too many"), count: 101)))
+    }
+  }
+}
