@@ -151,3 +151,23 @@ extension AuthoringTests {
     }
   }
 }
+#if canImport(PDFKit)
+  import PDFKit
+  extension AuthoringTests {
+    @Test func searchablePDF() throws {
+      let doc = A.Document(
+        [
+          .heading("Summary"), .paragraph(String(repeating: "Café art. ", count: 4000)), .pageBreak,
+          .table([["First", "Second"], ["1", "2"]]), .image("a"), .paragraph("Conclusion"),
+        ], header: "Report", pageNumbers: true)
+      let pdf = try #require(
+        PDFDocument(data: try A.pdf(document: doc, assets: ["a": .init(Self.png)])))
+      #expect(pdf.pageCount > 5)
+      #expect(pdf.string?.contains("Conclusion") == true)
+      let deck = try #require(
+        PDFDocument(data: try A.pdf(presentation: .init([.init("First"), .init("Last")]))))
+      #expect(deck.pageCount == 2)
+      #expect(deck.page(at: 1)?.string?.contains("Last") == true)
+    }
+  }
+#endif

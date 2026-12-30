@@ -55,3 +55,28 @@ struct AuthoringReviewTests {
         #expect(try AuthoringTests.part(result, path).contains(">end</w:t>"))
     }
 }
+
+#if canImport(PDFKit)
+import PDFKit
+
+extension AuthoringReviewTests {
+    @Test func reportUsesPaperAndVisibleTableLabels() throws {
+        let dark = A.Theme(ink: "FFFFFF", paper: "112233", accent: "FFDD00", tint: "233445")
+        let link = "[Docs](https://example.org/" + String(repeating: "a", count: 5000) + ")"
+        let doc = A.Document([.code("**literal**"), .pageBreak, .table([["Link"], [link]])], theme: dark)
+        let data = try A.pdf(document: doc)
+        let pdf = try #require(PDFDocument(data: data))
+        #expect(pdf.string?.contains("**literal**") == true)
+        #expect(pdf.string?.contains("Docs") == true)
+        #expect(pdf.pageCount == 2)
+        for i in 0..<pdf.pageCount {
+            let ref = try #require(pdf.page(at: i)?.pageRef)
+            let ctx = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.drawPDFPage(ref)
+            let pixel = try #require(ctx.data?.assumingMemoryBound(to: UInt8.self))
+            #expect(pixel[3] == 255 && pixel[0] < pixel[1] && pixel[1] < pixel[2] && pixel[2] < 90)
+        }
+    }
+}
+#endif
