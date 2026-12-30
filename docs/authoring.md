@@ -186,3 +186,19 @@ To generate native examples on macOS, point `PICODOCS_NATIVE_EXAMPLES` at an exi
 ### Application checks
 
 The coffee examples were opened and exported to PDF on macOS with Pages, Numbers and Keynote 16.0. Pages rendered the one-page native report and two-page DOCX. Numbers read the native table and opened both XLSX sheets with the cost chart. Keynote read the three-slide native deck and presenter notes, and rendered the seven-slide PPTX and Keynote X decks. These checks cover the samples only. Microsoft Office and iWork 14.5 rendering remain unverified. The apps were used for development checks only.
+
+### Editing Word paragraphs and table cells
+
+Call `Authoring.wordTargets(in:)` for a Codable list of editable locations, literal text and paragraph style IDs. Count direct body paragraphs and tables separately from one, including skipped blocks. Refresh after inserting or removing a paragraph. Each edit checks the exact previous text, including tabs, line breaks and Unicode normalization.
+
+```swift
+let changes: [Authoring.WordEdit] = [
+  .paragraph(number: 2, expected: "Old text", text: "New text"),
+  .cell(table: 1, row: 2, column: 3, expected: "Draft", text: "Approved"),
+  .insertAfter(paragraph: 2, expected: "New text", text: "Follow up next week."),
+  .removeParagraph(number: 3, expected: "Follow up next week.")
+]
+let revised = try changes.reduce(docx) { try Authoring.editWord($1, in: $0) }
+```
+
+Replacements preserve surrounding formatted runs and use the first affected run for changed text. Insertions inherit paragraph and first-run properties. Use plain text here. Only the main Word part changes. Positional edits support transitional Word XML with the usual w prefix, direct body paragraphs and single-paragraph cells in simple unmerged tables. They skip drawings, hyperlinks, revision markup, section breaks and other complex content and refuse documents containing cross-run field markers. Bookmarked paragraphs can be updated but cannot be removed.

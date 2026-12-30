@@ -137,14 +137,22 @@ extension Authoring {
   public enum WordEdit: Codable, Sendable {
     case replace(find: String, with: String)
     case append(String)
+    case paragraph(number: Int, expected: String, text: String)
+    case insertAfter(paragraph: Int, expected: String, text: String)
+    case removeParagraph(number: Int, expected: String)
+    case cell(table: Int, row: Int, column: Int, expected: String, text: String)
   }
-  public static func editWord(_ edit: WordEdit, in data: Data) throws -> Data {
-    var parts = try AuthoringParts(data)
+  static func wordParts(_ data: Data) throws -> AuthoringParts {
+    let parts = try AuthoringParts(data)
     if parts.files["word/settings.xml"] != nil,
-      try !parts.xml("word/settings.xml").all("w:documentProtection").isEmpty
+      try parts.xml("word/settings.xml").elements.contains(where: { $0.name == "documentProtection" })
     {
       throw Failure.unsupported("Protected document")
     }
+    return parts
+  }
+  public static func editWord(_ edit: WordEdit, in data: Data) throws -> Data {
+    var parts = try wordParts(data)
     switch edit {
     case .replace(let find, let value):
       return try WordEditor().applyEdits([.init(find: find, replace: value)], to: data).data
@@ -162,16 +170,12 @@ extension Authoring {
           point = e.range.lowerBound
         }
       }
-      let start = #"<w:t xml:space="preserve">"#
-      let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
-        .replacingOccurrences(of: "\r", with: "\n")
-      let content = OOXMLPackageWriter.escape(normalized)
-        .replacingOccurrences(of: "\n", with: "</w:t><w:br/>" + start)
-        .replacingOccurrences(of: "\t", with: "</w:t><w:tab/>" + start)
-      let paragraph = "<w:p><w:r>" + start + content + "</w:t></w:r></w:p>"
+      let paragraph = "<w:p><w:r>" + wordText(text) + "</w:r></w:p>"
       try parts.patch(path, [.init(range: point..<point, replacement: paragraph)])
-      return try parts.data()
+    default:
+      try editBlock(edit, in: &parts)
     }
+    return try parts.data()
   }
 }
 
