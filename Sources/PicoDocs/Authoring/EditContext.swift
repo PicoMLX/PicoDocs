@@ -17,6 +17,8 @@ extension Authoring {
     public var sheets: [String]?
     public var hasFormulas: Bool?
     public var example: String?
+    /// Independent step templates, not an ordered plan. Values are illustrative.
+    public var stepExamples: [String]?
   }
 
   public static func editContext(in data: Data, format: Format, slide: Int? = nil) throws
@@ -28,6 +30,7 @@ extension Authoring {
     var result = EditContext(
       format: format,
       actions: capabilities.first { $0.format == format }?.edit.filter { $0 != "office" } ?? [])
+    var includeWorksheetText = false
     switch format {
     case .pptx:
       let deck = try PowerPointTextEditor.Deck(data)
@@ -47,7 +50,6 @@ extension Authoring {
         result.hasNotes =
           parts.files[PowerPointTextEditor.rels(path)] == nil ? false : try parts.notes(path) != nil
       }
-      result.example = #"{"notes":{"slide":1,"text":"Discuss costs"}}"#
     case .docx:
       let parts = try wordParts(data)
       let xml = try parts.xml(WordEditor.documentPath)
@@ -55,7 +57,6 @@ extension Authoring {
         result.paragraphStyles = try parts.paragraphStyles().prefix(64).map { $0 }
       }
       result.tables = xml.all("w:tbl").count
-      result.example = #"{"insertAfter":{"paragraph":1,"expected":"Draft","text":"Next"}}"#
     case .xlsx:
       let package = try SpreadsheetPackage(
         archive: Archive(data: data, accessMode: .read, pathEncoding: nil))
@@ -66,18 +67,12 @@ extension Authoring {
       }
       let parts = try AuthoringParts(data)
       let hasFormulas = try package.sheets.contains { try !parts.xml($0.partPath).all("f").isEmpty }
-      let labels =
+      includeWorksheetText =
         !hasFormulas
         && !parts.files.keys.contains { $0.hasPrefix("xl/charts/") || $0.hasPrefix("xl/tables/") }
       result = EditContext(
         format: format, actions: ["grid", "formulas", "office"], sheets: package.sheets.map(\.name),
         hasFormulas: hasFormulas)
-      if labels {
-        result.example =
-          #"{"office":{"target":{"worksheetText":{"sheet":"Data","cell":"A1","expected":"Draft"}},"value":{"text":"Approved"}}}"#
-      } else {
-        result.example = #"{"grid":{"sheet":"Data","change":{"removeRow":{"_0":2}}}}"#
-      }
     case .pdf:
       #if canImport(PDFKit)
         result.pages = try checkedPDF(data).pageCount
@@ -93,11 +88,10 @@ extension Authoring {
         throw Failure.unsupported("Use a supported UTF-8 source up to 8 MB")
       }
       _ = try source(text, as: format)
-      result.example =
-        [.csv, .tsv].contains(format)
-        ? #"{"cell":{"row":1,"column":1,"expected":"A","value":"B"}}"#
-        : #"{"replace":{"find":"Draft","with":"Approved"}}"#
     }
+    let examples = try EditPlan.examples(for: format, includeWorksheetText: includeWorksheetText)
+    result.stepExamples = examples
+    result.example = examples.first
     return result
   }
 

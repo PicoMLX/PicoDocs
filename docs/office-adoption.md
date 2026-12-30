@@ -61,3 +61,9 @@ Use at most 16 steps and 1 MB of JSON. Input and intermediate files are capped a
 - Word `{"style":{"paragraph":1,"expected":"Decision","style":"Heading2"}}` selects an existing paragraph style by ID. Inspect the first 64 paragraph style IDs in the edit context. Run formatting takes precedence over inherited properties.
 - Word `{"header":{"expected":"Draft","text":"Approved"}}` and `footer` update a single default header or footer with one text run. Keep page numbers and paragraph styling. For PicoDocs files omit the three spaces reserved before the page number when quoting the old label.
 - PowerPoint `{"chartValue":{"slide":1,"point":2,"expected":14,"value":34}}` updates a numeric point in a PicoDocs single-series column chart. Both the embedded Series workbook and the chart cache must agree. A duplicated slide sharing the same chart requires an independent chart before editing.
+
+### Discovering the JSON for a step
+
+Request structure only when you need it. The optional `stepExamples` field of an edit context contains separate JSON strings, one per illustrative operation or variant. Select a single example, decode it as an object and substitute values from the actual inspection. For example, to change a slide chart, choose the `chartValue` step and set the one-based slide and point, previous value and new value. For an image, supply a local asset matching its key. The `example` field remains available for callers that want a single step.
+
+Use `Authoring.EditPlan.examples(for:)` to retrieve the same templates without a document. They are encoded from typed Swift values, with a total encoded size below 2 KiB per format in tests. These are independent examples with placeholder data. Do not submit the collection as a plan or assume its example targets exist in a particular file. Always inspect and validate the selected steps first.
