@@ -187,7 +187,7 @@ extension Authoring.OfficeTarget {
 }
 
 extension Authoring.OfficeValue {
-  fileprivate func numeric() throws -> Authoring.NumericCell {
+  func numeric() throws -> Authoring.NumericCell {
     switch self {
     case .formula(let source): return .formula(source)
     case .number(let n): return .number(n)
