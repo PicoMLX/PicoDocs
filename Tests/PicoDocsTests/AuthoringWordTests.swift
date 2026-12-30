@@ -103,3 +103,41 @@ struct AuthoringWordTests {
     #endif
   }
 }
+
+extension AuthoringWordTests {
+  private func example(_ runs: String) throws -> Data {
+    var parts = try AuthoringParts(A.docx(.init([.paragraph("Example")])))
+    let path = "word/document.xml"
+    let run = try parts.xml(path).one("w:r")
+    try parts.patch(path, [.init(range: run.range, replacement: runs)])
+    return try parts.data()
+  }
+
+  @Test func windowsLineEndings() throws {
+    let original = try example("<w:r><w:t>a</w:t><w:br/><w:t>b</w:t></w:r>")
+    for input in ["a\r\nb", "a\rb"] {
+      let data = try A.editWord(.paragraph(number: 1, expected: "a\nb", text: input), in: original)
+      #expect(try A.wordTargets(in: data).first?.text == "a\nb")
+    }
+  }
+
+  @Test func fillEmptyRun() throws {
+    let original = try example("<w:r><w:rPr><w:b/></w:rPr></w:r>")
+    let data = try A.editWord(.paragraph(number: 1, expected: "", text: "Bold"), in: original)
+    let xml = try AuthoringParts(data).xml("word/document.xml")
+    let run = try xml.one("w:r")
+    #expect(xml.all("w:b", in: run).count == 1)
+    #expect(xml.all("w:t", in: run).first?.text == "Bold")
+  }
+
+  @Test func visibleSpaces() throws {
+    let original = try example(
+      #"<w:r><w:t> Hello </w:t></w:r><w:r><w:t>X</w:t></w:r><w:r><w:t xml:space="preserve">  ! </w:t></w:r>"#
+    )
+    #expect(try A.wordTargets(in: original).first?.text == "HelloX  ! ")
+    let data = try A.editWord(
+      .paragraph(number: 1, expected: "HelloX  ! ", text: "Hello X  ! "), in: original)
+    #expect(try A.wordTargets(in: data).first?.text == "Hello X  ! ")
+    #expect(try WordEditor().editableText(data).contains("Hello X  ! "))
+  }
+}

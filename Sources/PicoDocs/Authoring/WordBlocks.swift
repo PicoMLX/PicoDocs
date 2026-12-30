@@ -16,10 +16,14 @@ extension Authoring {
     try WordBlocks(wordParts(data).xml(WordEditor.documentPath)).items.map(\.target)
   }
 
+  static func normalizedWordText(_ text: String) -> String {
+    text.replacingOccurrences(of: "\r\n", with: "\n")
+      .replacingOccurrences(of: "\r", with: "\n")
+  }
+
   static func wordText(_ text: String) -> String {
     let start = #"<w:t xml:space="preserve">"#
-    let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
-      .replacingOccurrences(of: "\r", with: "\n")
+    let normalized = normalizedWordText(text)
     return start
       + OOXMLPackageWriter.escape(normalized)
       .replacingOccurrences(of: "\n", with: "</w:t><w:br/>" + start)
@@ -68,7 +72,7 @@ extension Authoring {
       try parts.patch(path, [.init(range: end..<end, replacement: block)])
     case .paragraph(_, _, let text), .cell(_, _, _, _, let text):
       try checkText(text)
-      try parts.patch(path, item.replacing(with: text, xml: xml))
+      try parts.patch(path, item.replacing(with: normalizedWordText(text), xml: xml))
     default: throw Failure.invalid("Expected a positional Word edit")
     }
   }
@@ -170,7 +174,11 @@ private struct WordItem {
         let e = part.element
         switch part.tag {
         case "rPr": continue
-        case "t" where part.children.isEmpty: pieces.append((e, e.text))
+        case "t" where part.children.isEmpty:
+          let visible =
+            e.attributes["xml:space"] == "preserve"
+            ? e.text : e.text.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r\n"))
+          pieces.append((e, visible))
         case "br" where e.attributes.isEmpty: pieces.append((e, "\n"))
         case "tab": pieces.append((e, "\t"))
         default: return nil
@@ -185,6 +193,10 @@ private struct WordItem {
   func replacing(with text: String, xml: PartXML) -> [OOXMLSourceXML.Splice] {
     let p = paragraph.element
     if pieces.isEmpty {
+      if let run = paragraph.children.first(where: { $0.tag == "r" && !$0.element.selfClosing }) {
+        let end = run.element.body.upperBound
+        return [.init(range: end..<end, replacement: Authoring.wordText(text))]
+      }
       let run = "<w:r>" + Authoring.wordText(text) + "</w:r>"
       if p.selfClosing {
         return [
