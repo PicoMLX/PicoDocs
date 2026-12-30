@@ -116,7 +116,7 @@ public struct PowerPointTextEditor: Sendable {
         }
     }
 
-    private struct Deck {
+    struct Deck {
         struct Slide {
             let id: UInt32
             let number: Int
