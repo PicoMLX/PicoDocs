@@ -36,14 +36,18 @@ extension Authoring {
       notes = slide.notes
       let layout =
         slide.layout ?? (slide.rows != nil ? .table : slide.image != nil ? .textImage : .text)
-      let hero = [Slide.Layout.title, .section, .closing].contains(layout)
+      let collection = [Slide.Layout.agenda, .metrics, .timeline, .gallery].contains(layout)
+      guard collection == (slide.entries != nil), !collection || (slide.body == nil && slide.image == nil) else {
+        throw Failure.invalid("Supply entries only for agenda, metrics, timeline and gallery slides")
+      }
+      let hero = [Slide.Layout.title, .section, .closing, .quote].contains(layout)
       background = slide.background ?? (hero ? t.ink : t.paper)
       try checkColor(background)
       try checkText(slide.notes ?? "")
       let ink = hero ? t.paper : t.ink
       let split = slide.image != nil && slide.image?.frame == nil
       let width = split ? 454.0 : 852.0
-      if layout != .blank {
+      if layout != .blank && layout != .quote {
         let top = hero ? 124.0 : 32.0
         try box(Frame(54, top, 62, 5), fill: t.accent)
         try box(
@@ -55,6 +59,15 @@ extension Authoring {
           throw Failure.invalid("Use plot on a title-only text slide")
         }
         items.append(.chart(content, try plot.writer(t)))
+      } else if let entries = slide.entries {
+        try collectionLayout(layout, entries: entries, media: media)
+      } else if layout == .quote {
+        guard let quote = slide.body, !quote.isEmpty, !slide.title.isEmpty else {
+          throw Failure.invalid("Use body for the quotation and title for attribution")
+        }
+        try box(Frame(54, 72, 62, 5), fill: t.accent)
+        try box(Frame(54, 112, width, 254), quote, split ? 36 : 44, ink, bold: true)
+        try box(Frame(54, 404, width, 72), slide.title, 20, ink)
       } else if layout == .comparison || layout == .table {
         guard let rows = slide.rows, (2...12).contains(rows.count), let first = rows.first,
           (1...8).contains(first.count), rows.allSatisfy({ $0.count == first.count }),
