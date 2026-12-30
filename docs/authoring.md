@@ -65,7 +65,7 @@ Apple describes [Keynote X](https://support.apple.com/guide/keynote/tana0d19882a
 
 * **Experimental Keynote X** uses the v1.0 package with JSON and embedded resources. Use `Authoring.keyx` and `editKeyx`. Boxes, backgrounds, notes and PNG/JPEG resources use Keynote objects. Table cells are independent boxes. Use PPTX for charts and native tables. Editing targets a unique substring inside a single text or text-run string. Structural edits target simple decks. JSON is serialized again with unknown keys retained. Avoid complex navigation, builds and shared identifiers. Append uses the default theme and requires 960 × 540.
 * **Experimental legacy edits** are explicit. Use `KeynoteTextEditor(experimentalUnicode: true)` for isolated single-run labels and `PagesEditor.replacingSimpleBody` for a single-style, single-line body. These rewrite the relevant protobuf lengths and reject indexed runs away from zero. Existing strict APIs retain their original defaults. Previews are not regenerated. Use `NumbersCellEditor.replacingScalar` for simple v5 Boolean and date literals with blank legacy records. This was tested against synthetic storage, not an app-created fixture with those cell types. Keep originals.
-* **Unsupported** operations include creating .pages, .numbers or .key files, unrestricted body reflow, adding native Numbers tables and writing native Numbers formulas. Use DOCX, XLSX and PPTX. No file extension substitution or installed application is involved.
+* **Unsupported** operations include creating .pages, .numbers or .key files from scratch, unrestricted body reflow, adding native Numbers tables and writing native Numbers formulas. Use DOCX, XLSX and PPTX. No file extension substitution or installed application is involved.
 
 ## One entry point for a local model
 
@@ -87,8 +87,24 @@ Apple describes [Keynote X](https://support.apple.com/guide/keynote/tana0d19882a
 {"format":"pdf","document":{"header":"Planning","pageNumbers":true,"blocks":[{"heading":{"_0":"Plan","level":1}},{"paragraph":{"_0":"First paragraph."}},{"image":{"_0":"hero"}}]}}
 ```
 
-Encode edits as `Authoring.Edit`, then call `Authoring.apply(_:to:assets:)` with the current file bytes. For example, `{"pptx":{"_0":{"move":{"slide":3,"to":1}}}}`. Legacy iWork operations use the individual editors described above. Capture `Authoring.Failure` for validation, unsupported content, resource limits or stale values. Existing editor, archive and cancellation errors can also propagate. Never treat edited archives as sanitized files. An unchanged part can include external relationships or active content.
+Encode edits as `Authoring.Edit`, then call `Authoring.apply(_:to:assets:)` with the current file bytes. For example, `{"pptx":{"_0":{"move":{"slide":3,"to":1}}}}`. Legacy iWork edits use native batches or the individual editors described above. Capture `Authoring.Failure` for validation, unsupported content, resource limits or stale values. Existing editor, archive and cancellation errors can also propagate. Never treat edited archives as sanitized files. An unchanged part can include external relationships or active content.
 
 ### Reproduce the examples on macOS
 
 Set `PICODOCS_SAMPLE_DIRECTORY` to an existing output directory and run `swift test --filter AuthoringExample`. This opt-in test writes six sample files and replaces same-named files in that directory. The test draws its own two illustration assets and round-trips each Swift request through JSON before calling the public API. Prices are illustrative. The .keyx variant omits the native chart slide. The library never writes to the sample directory itself.
+
+### Experimental native templates
+
+Provide an existing flat ZIP package as an asset. The output is a modified native package. Treat the input template as part of the delivered document, including metadata, hidden content and potentially stale previews. Keep originals. This path cannot create a blank iWork file.
+
+```json
+{"format":"pages","nativeTemplate":{"asset":"brief","changes":[{"pages":{"find":"CLIENT_NAME","replacement":"株式会社ひかり"}}]}}
+```
+
+Use the same changes with `Authoring.apply(.native(changes), to: data)`. The batch runs sequentially on private copies and only returns a complete result. Use 1–32 changes of one kind, up to 128 MiB cumulative package size including ZIP expansion.
+
+* Pages supports a unique, single-line phrase in a single-field body with recognized run tables. The replacement can grow, shrink or remove text inside a run. Later UTF-16 style and attachment indices shift with the edit. Smart fields, cross-run edits, tracked changes and unfamiliar layouts are rejected.
+* Keynote uses slideID, drawableID and expected text from KeynoteTextEditor.textObjects. Replace an entire simple Unicode label. Layout and box dimensions stay fixed.
+* Numbers selects sheet and table by name and existing cells by one-based row and column. Provide matching expected and replacement plain text, numbers or supported Booleans. Formula results in other cells may remain stale until recalculated.
+
+Real fixtures exercise Unicode edits in Pages and Keynote and edits to a named table in Numbers. Structural round trips do not guarantee application fidelity.

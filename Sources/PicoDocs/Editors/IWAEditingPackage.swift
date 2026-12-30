@@ -8,6 +8,7 @@ struct IWAEditingPackage {
     private let archive: Archive
     private let entries: [String: Entry]
     let paths: [String]
+    let expandedBytes: Int
 
     static let maximumStreamBytes = 32 * 1024 * 1024
     private static let maximumPackageBytes = 256 * 1024 * 1024
@@ -45,6 +46,7 @@ struct IWAEditingPackage {
         self.archive = archive
         self.entries = entries
         self.paths = paths
+        self.expandedBytes = Self.maximumPackageBytes - remaining
     }
 
     func stream(at path: String) throws -> [UInt8] {
