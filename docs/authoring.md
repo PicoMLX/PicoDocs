@@ -91,7 +91,7 @@ Encode edits as `Authoring.Edit`, then call `Authoring.apply(_:to:assets:)` with
 
 ### Reproduce the examples on macOS
 
-Set `PICODOCS_SAMPLE_DIRECTORY` to an existing output directory and run `swift test --filter AuthoringExample`. This opt-in test writes six sample files and replaces same-named files in that directory. The test draws its own two illustration assets and round-trips each Swift request through JSON before calling the public API. Prices are illustrative. The .keyx variant omits the native chart slide. The library never writes to the sample directory itself.
+Set `PICODOCS_SAMPLE_DIRECTORY` to an existing output directory and run `swift test --filter AuthoringExample`. This opt-in test writes seven sample files and replaces same-named files in that directory. The test draws its own two illustration assets and round-trips each Swift request through JSON before calling the public API. Prices are illustrative. The .keyx variant omits the native chart slide. The library never writes to the sample directory itself.
 
 ### Experimental native templates
 
@@ -108,3 +108,9 @@ Use the same changes with `Authoring.apply(.native(changes), to: data)`. The bat
 * Numbers selects sheet and table by name and existing cells by one-based row and column. Provide matching expected and replacement plain text, numbers or supported Booleans. Formula results in other cells may remain stale until recalculated.
 
 Real fixtures exercise Unicode edits in Pages and Keynote and edits to a named table in Numbers. Structural round trips do not guarantee application fidelity.
+
+### PDF page editing and comments
+
+Where PDFKit is available, use `Authoring.apply(.pdf(.move(page: 3, to: 1)), to: bytes)`. All positions are one-based. Move uses the final page index. Duplicate inserts immediately after the original. Insert adds every page of a named PDF asset before the target position, with count + 1 for append. Remove must leave one page. Rotate accepts signed multiples of 90 degrees up to 270. Note adds a text annotation near the upper right of the unrotated crop box.
+
+The editor checks page counts and bounds, caps files at 64 MiB and 1,000 pages, and rejects encrypted documents and catalogs with forms, permissions, open actions or portfolios. It reopens output after serialization. PDFKit rewrites the file and may change navigation, metadata and unsupported objects. Use ordinary unsigned PDFs, keep originals and treat output as untrusted. This API does not sanitize, redact or replace content-stream text. Edit the source model and regenerate a PDF to revise the body.

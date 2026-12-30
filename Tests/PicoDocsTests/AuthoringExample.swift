@@ -221,6 +221,12 @@
         #expect(!file.isEmpty)
         files[name] = file
       }
+      let original = try #require(files["Recommendation.pdf"])
+      files["Reviewed.pdf"] = try A.apply(
+        .pdf(
+          .note(
+            page: 1, text: "Confirm service coverage and obtain a written quote before ordering.")),
+        to: original)
       if let path = ProcessInfo.processInfo.environment["PICODOCS_SAMPLE_DIRECTORY"] {
         for (name, bytes) in files {
           try bytes.write(

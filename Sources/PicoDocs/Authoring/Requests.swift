@@ -36,7 +36,11 @@ extension Authoring {
         experimental: ["nativeTemplate", "date", "boolean"]),
     ]
     #if canImport(CoreGraphics) && canImport(CoreText) && canImport(ImageIO)
-      result.append(.init(.pdf, create: ["document", "presentation", "markdown"]))
+      var edits: [String] = []
+      #if canImport(PDFKit)
+        edits = ["move", "remove", "duplicate", "rotate", "insert", "note"]
+      #endif
+      result.append(.init(.pdf, create: ["document", "presentation", "markdown"], edit: edits))
     #endif
     return result
   }
@@ -96,6 +100,7 @@ extension Authoring {
     return try create(request, assets: assets)
   }
   public enum Edit: Codable, Sendable {
+    case pdf(PDFEdit)
     case native([NativeEdit])
     case docx(WordEdit)
     case pptx(SlideEdit)
@@ -105,6 +110,7 @@ extension Authoring {
   }
   public static func apply(_ edit: Edit, to data: Data, assets: Assets = [:]) throws -> Data {
     switch edit {
+    case .pdf(let op): return try editPDF(op, in: data, assets: assets)
     case .native(let changes): return try editNative(changes, in: data)
     case .docx(let change): return try editWord(change, in: data)
     case .pptx(let change):
