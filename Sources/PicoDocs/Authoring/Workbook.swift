@@ -13,11 +13,14 @@ extension Authoring {
     case empty
   }
   public struct Chart: Codable, Sendable {
+    public enum Kind: String, Codable, Sendable { case column, bar, line }
+    public var kind: Kind?
     public var title: String
     public var labels, values: Int
     /// One-based numeric columns after the primary series. Series names come from the header.
     public var additionalValues: [Int]?
-    public init(_ title: String, labels: Int = 1, values: Int = 2, additionalValues: [Int]? = nil) {
+    public init(_ title: String, labels: Int = 1, values: Int = 2, additionalValues: [Int]? = nil, kind: Kind? = nil) {
+      self.kind = kind
       self.additionalValues = additionalValues
       self.title = title
       self.labels = labels

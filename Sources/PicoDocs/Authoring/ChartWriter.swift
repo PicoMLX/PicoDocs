@@ -74,6 +74,11 @@ struct ChartWriter {
     let columns = [chart.values] + (chart.additionalValues ?? [])
     let multi = columns.count > 1
     let palette = [theme.ink, theme.accent, "C26A29", "5573B0", "7F548E", "70863F"]
+    let line = chart.kind == .line
+    let bar = chart.kind == .bar
+    let opening = line ? #"<c:lineChart><c:grouping val="standard"/>"#
+      : #"<c:barChart><c:barDir val="\#(bar ? "bar" : "col")"/><c:grouping val="clustered"/>"#
+    let closing = line ? "</c:lineChart>" : "</c:barChart>"
     let categories = points(chart.labels, "str")
     let series = columns.enumerated().map { i, column in
       var heading = ""
@@ -85,8 +90,11 @@ struct ChartWriter {
         heading =
           #"<c:tx><c:strRef><c:f>\#(escape(reference))</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>\#(escape(name))</c:v></c:pt></c:strCache></c:strRef></c:tx>"#
       }
+      let fill = Authoring.solid(palette[i])
+      let style = line ? #"<a:ln w="28575">\#(fill)</a:ln>"# : fill
+      let marker = line ? #"<c:marker><c:symbol val="circle"/><c:size val="5"/></c:marker>"# : ""
       return
-        #"<c:ser><c:idx val="\#(i)"/><c:order val="\#(i)"/>\#(heading)<c:spPr>\#(Authoring.solid(palette[i]))</c:spPr><c:cat>\#(categories)</c:cat><c:val>\#(points(column,"num"))</c:val></c:ser>"#
+        #"<c:ser><c:idx val="\#(i)"/><c:order val="\#(i)"/>\#(heading)<c:spPr>\#(style)</c:spPr>\#(marker)<c:cat>\#(categories)</c:cat><c:val>\#(points(column,"num"))</c:val></c:ser>"#
     }.joined()
     let legend =
       multi ? #"<c:legend><c:legendPos val="b"/><c:layout/><c:overlay val="0"/></c:legend>"# : ""
@@ -100,10 +108,10 @@ struct ChartWriter {
     return #"""
       <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
       <c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>\#(escape(chart.title))</a:t></a:r></a:p></c:rich></c:tx></c:title>
-      <c:plotArea><c:layout/><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>\#(series)
-      <c:dLbls>\#(labels)<c:showVal val="\#(multi ? 0 : 1)"/></c:dLbls><c:axId val="10"/><c:axId val="20"/></c:barChart>
-      <c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/>\#(labels)<c:crossAx val="20"/></c:catAx>
-      <c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:tickLblPos val="nextTo"/>\#(labels)<c:crossAx val="10"/><c:crossBetween val="between"/></c:valAx>
+      <c:plotArea><c:layout/>\#(opening)\#(series)
+      <c:dLbls>\#(labels)<c:showVal val="\#(multi ? 0 : 1)"/></c:dLbls><c:axId val="10"/><c:axId val="20"/>\#(closing)
+      <c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="\#(bar ? "l" : "b")"/><c:tickLblPos val="nextTo"/>\#(labels)<c:crossAx val="20"/></c:catAx>
+      <c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="\#(bar ? "b" : "l")"/><c:majorGridlines/><c:tickLblPos val="nextTo"/>\#(labels)<c:crossAx val="10"/><c:crossBetween val="between"/></c:valAx>
       </c:plotArea>\#(legend)<c:plotVisOnly val="1"/></c:chart>\#(extra)</c:chartSpace>
       """#
   }
