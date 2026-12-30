@@ -81,7 +81,9 @@ private struct FormulaDocument {
       Set(sheets.map { $0.name.lowercased() }).count == sheets.count,
       root.elements.filter({ $0.name == "sheet" }).count == sheets.count,
       !root.elements.contains(where: {
-        ["workbookProtection", "externalReferences", "pivotCaches", "extLst"].contains($0.name)
+        // openpyxl emits an empty workbookProtection even without locks.
+        ($0.name == "workbookProtection" && (!$0.attributes.isEmpty || !$0.body.isEmpty))
+          || ["externalReferences", "pivotCaches", "extLst"].contains($0.name)
       })
     else { throw Self.unsupported }
     var references = Set<String>()
@@ -240,7 +242,9 @@ private struct FormulaDocument {
       }
       entries.append((a, cell))
     }
-    guard seen, row > 0, width > 0, row <= budget / width else {
+    guard seen else { throw unsupported }
+    guard width > 0 else { return [] }
+    guard row > 0, row <= budget / width else {
       throw Failure.limit("Use at most one million projected cells")
     }
     budget -= row * width
@@ -360,9 +364,10 @@ extension AuthoringParts {
         let cells = reference[reference.index(after: separator)...].replacingOccurrences(
           of: "$", with: ""
         ).components(separatedBy: ":")
-        guard let source = book.sheets.first(where: { $0.name == sheet }), cells.count == 2,
+        guard let source = book.sheets.first(where: { $0.name == sheet }),
+          (1...2).contains(cells.count),
           let first = SpreadsheetCellAddress(reference: cells[0]),
-          let last = SpreadsheetCellAddress(reference: cells[1]),
+          let last = SpreadsheetCellAddress(reference: cells[cells.count - 1]),
           first.column == last.column, first.row <= last.row, last.row <= UInt(source.rows.count),
           points.count == Int(last.row - first.row) + 1, count == points.count
         else { throw unsupported }

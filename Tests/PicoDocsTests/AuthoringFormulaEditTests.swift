@@ -114,6 +114,52 @@ struct AuthoringFormulaEditTests {
     #expect(
       try A.formulaTargets(in: data).first { $0.sheet == "Inputs" && $0.cell == "B2" }?.cached == 2)
   }
+  @Test func uncachedFormulaInUnlockedWorkbook() throws {
+    let original = try A.xlsx(
+      .init([.init("Quotes", rows: [[.number(30), .number(5), .calculated("A1*B1")]])]))
+    var parts = try AuthoringParts(original)
+    let workbook = "xl/workbook.xml"
+    let xml = try AuthoringTests.part(original, workbook)
+    parts.files[workbook] = Data(
+      xml.replacingOccurrences(of: "<sheets>", with: "<workbookProtection/><sheets>").utf8)
+    let sheet = try AuthoringTests.part(original, path)
+    parts.files[path] = Data(sheet.replacingOccurrences(of: "<v>150.0</v>", with: "<v></v>").utf8)
+    let data = try parts.data()
+    #expect(try A.formulaTargets(in: data).last?.cached == nil)
+    let result = try A.editFormulas(
+      [.init(sheet: "Quotes", cell: "B1", expected: .number(5), value: .number(8))], in: data)
+    #expect(try A.formulaTargets(in: result).last?.cached == 240)
+  }
+  @Test func unusedEmptyTab() throws {
+    let original = try A.xlsx(
+      .init([
+        .init("Unused", rows: [[.number(0)]]),
+        .init("Inputs", rows: [[.number(1), .number(2), .calculated("A1+B1")]]),
+      ]))
+    var parts = try AuthoringParts(original)
+    let sheet = try parts.xml(path)
+    try parts.patch(
+      path, [.init(range: try sheet.one("sheetData").range, replacement: "<sheetData/>")])
+    let data = try parts.data()
+    #expect(try A.formulaTargets(in: data).count == 3)
+    let result = try A.editFormulas(
+      [.init(sheet: "Inputs", cell: "B1", expected: .number(2), value: .number(8))], in: data)
+    #expect(try A.formulaTargets(in: result).last?.cached == 9)
+    #expect(try AuthoringParts(result).files[path] == parts.files[path])
+  }
+  @Test func linkedSeriesTitle() throws {
+    let source = try workbook()
+    var parts = try AuthoringParts(source)
+    let xml = try AuthoringTests.part(source, chart)
+    let label =
+      #"<c:tx><c:strRef><c:f>Equipment!$D$1</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>Ownership cost</c:v></c:pt></c:strCache></c:strRef></c:tx>"#
+    let order = #"<c:order val="0"/>"#
+    parts.files[chart] = Data(xml.replacingOccurrences(of: order, with: order + label).utf8)
+    let data = try A.editFormulas([update], in: parts.data())
+    let output = try AuthoringTests.part(data, chart)
+    #expect(output.contains(label))
+    #expect(output.contains("<c:v>910.0</c:v>"))
+  }
   @Test func unsupportedSources() throws {
     let data = try workbook()
     for (part, find, replace) in [
@@ -122,7 +168,7 @@ struct AuthoringFormulaEditTests {
       (path, "</sheetData>", "</sheetData><mergeCells/>"),
       (path, "r=\"B2\"", "r=\"B3\""),
       (chart, "$D$2:$D$3", "$D$2:$E$3"),
-      ("xl/workbook.xml", "<sheets>", "<workbookProtection/><sheets>"),
+      ("xl/workbook.xml", "<sheets>", "<workbookProtection lockStructure=\"1\"/><sheets>"),
     ] {
       var parts = try AuthoringParts(data)
       let xml = try AuthoringTests.part(data, part)
