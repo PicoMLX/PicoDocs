@@ -28,14 +28,14 @@ extension Authoring {
     public init(markdown: String, theme: Theme? = nil) throws {
       try checkText(markdown, limit: 4_000_000)
       self.init(
-        try MarkdownBlockParser.parse(markdown).map { block in
+        MarkdownBlockParser.parse(markdown).map { block in
           switch block {
           case .heading(let level, let text): return .heading(text, level: level)
           case .paragraph(let text): return .paragraph(text)
           case .code(let text): return .code(text)
           case .table(let rows): return .table(rows)
           case .list(let list):
-            return .list(try PPTXExporter.bodyLines([block]).map(\.text), ordered: list.ordered)
+            return .list(list.texts, ordered: list.ordered)
           case .blockquote(let lines): return .paragraph(lines.joined(separator: "\n"))
           case .rule: return .pageBreak
           }
@@ -144,8 +144,13 @@ extension Authoring {
           point = e.range.lowerBound
         }
       }
-      let paragraph =
-        #"<w:p><w:r><w:t xml:space="preserve">\#(OOXMLPackageWriter.escape(text))</w:t></w:r></w:p>"#
+      let start = #"<w:t xml:space="preserve">"#
+      let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+        .replacingOccurrences(of: "\r", with: "\n")
+      let content = OOXMLPackageWriter.escape(normalized)
+        .replacingOccurrences(of: "\n", with: "</w:t><w:br/>" + start)
+        .replacingOccurrences(of: "\t", with: "</w:t><w:tab/>" + start)
+      let paragraph = "<w:p><w:r>" + start + content + "</w:t></w:r></w:p>"
       try parts.patch(path, [.init(range: point..<point, replacement: paragraph)])
       return try parts.data()
     }
