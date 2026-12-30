@@ -35,6 +35,27 @@ extension Authoring {
     }
   }
 
+  static func worksheetTargets(in data: Data) throws -> ([FormulaTarget], [OfficeTarget]) {
+    let doc = try FormulaDocument(data)
+    return (doc.targets, try doc.textTargets())
+  }
+
+  static func replaceWorksheetText(
+    sheet: String, cell: String, expected: String, text: String, in data: Data
+  ) throws -> Data {
+    let doc = try FormulaDocument(data)
+    guard doc.permitsText else { throw Failure.unsupported("Use a literal workbook without charts or tables") }
+    do {
+      return try XLSXCellEditor().applyEdits([
+        .init(address: .init(sheetName: sheet, cell: cell), expected: .text(expected), replacement: .text(text))
+      ], to: data)
+    } catch XLSXCellEditor.EditError.staleValue {
+      throw Failure.stale("Refresh the worksheet text target")
+    } catch XLSXCellEditor.EditError.invalidReplacement {
+      throw Failure.invalid("Use up to 32,767 UTF-16 units of cell text")
+    }
+  }
+
   public static func formulaTargets(in data: Data) throws -> [FormulaTarget] {
     try FormulaDocument(data).targets
   }
@@ -65,6 +86,52 @@ private struct FormulaDocument {
   private var book = A.Workbook([])
   private var locations: [Location] = []
   private var charts: [String] = []
+  private var hasTables = false
+  // The literal editor cannot synchronize chart labels, table headers or dependent caches.
+  var permitsText: Bool {
+    !hasTables && charts.isEmpty && !locations.contains {
+      if case .formula = $0.target.content { return true }
+      return false
+    }
+  }
+
+  func textTargets() throws -> [A.OfficeTarget] {
+    guard permitsText else { return [] }
+    var result: [A.OfficeTarget] = []
+    var budget = 32 << 20
+    var strings: XLSXCellEditor.StringTable?
+    for (index, sheet) in package.sheets.enumerated() {
+      try Task.checkCancellation()
+      var addresses: [SpreadsheetCellAddress] = []
+      for (row, cells) in book.sheets[index].rows.enumerated() {
+        for (column, cell) in cells.enumerated() {
+          if case .text = cell {
+            addresses.append(.init(row: UInt(row + 1), column: column))
+          }
+        }
+      }
+      guard !addresses.isEmpty, let source = parts.files[sheet.partPath] else { continue }
+      // The projection pass rejects protected sheets, merges and ranged formulas.
+      let xml = try XLSXWorksheetSource(source, targets: Set(addresses))
+      for address in addresses {
+        guard let cell = xml.cells[address], !xml.blocked.contains(address) else { continue }
+        do {
+          let value = try XLSXCellEditor.resolveValue(
+            cell, in: xml.bytes, package: package, strings: &strings)
+          guard case .text(let text) = value else { continue }
+          let cost = text.utf8.count + sheet.name.utf8.count + 128
+          guard cost <= budget else { throw Failure.limit("Worksheet text targets exceed 32 MiB") }
+          budget -= cost
+          let label = XLSXExporter.columnName(address.column + 1) + String(address.row)
+          result.append(.worksheetText(sheet: sheet.name, cell: label, expected: text))
+        } catch XLSXCellEditor.EditError.unsupportedCell {
+          continue
+        }
+      }
+    }
+    return result
+  }
+
   var targets: [A.FormulaTarget] { locations.map(\.target) }
   private static let unsupported = Failure.unsupported(
     "Use ordinary unprotected XLSX numeric cells and local scalar formulas")
@@ -103,6 +170,7 @@ private struct FormulaDocument {
         guard references.insert(path).inserted, references.count <= 1024 else {
           throw Self.unsupported
         }
+        if type.hasSuffix("spreadsheetml.table+xml") { hasTables = true }
         if type.hasSuffix("drawingml.chart+xml") {
           charts.append(path)
         } else if try parts.xml(path).elements.contains(where: {

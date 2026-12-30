@@ -8,6 +8,7 @@ extension Authoring {
     case tableCell(table: Int, row: Int, column: Int, expected: String)
     case picture(paragraph: Int, expectedID: String, alt: String?)
     case slideText(run: PowerPointTextRun)
+    case worksheetText(sheet: String, cell: String, expected: String)
     case number(sheet: String, cell: String, expected: Double)
     case formula(sheet: String, cell: String, expected: String, cached: Double?)
   }
@@ -112,8 +113,9 @@ extension Authoring {
       let runs = try PowerPointTextEditor().runs(in: data, requireEditable: true)
       return try page(runs.count) { .slideText(run: runs[$0]) }
     case .xlsx:
-      let cells = try formulaTargets(in: data)
-      return try page(cells.count) { index in
+      let (cells, labels) = try worksheetTargets(in: data)
+      return try page(cells.count + labels.count) { index in
+        if index >= cells.count { return labels[index - cells.count] }
         let cell = cells[index]
         switch cell.content {
         case .number(let value): return .number(sheet: cell.sheet, cell: cell.cell, expected: value)
@@ -133,7 +135,7 @@ extension Authoring.OfficeTarget {
     case .picture(_, let id, let alt): id.utf8.count + (alt?.utf8.count ?? 0)
     case .slideText(let run): run.text.utf8.count + run.shapeName.utf8.count
     case .number(let sheet, let cell, _): sheet.utf8.count + cell.utf8.count
-    case .formula(let sheet, let cell, let source, _):
+    case .worksheetText(let sheet, let cell, let source), .formula(let sheet, let cell, let source, _):
       sheet.utf8.count + cell.utf8.count + source.utf8.count
     }
   }
@@ -141,7 +143,7 @@ extension Authoring.OfficeTarget {
   var format: Authoring.Format {
     switch self {
     case .paragraph, .tableCell, .picture: .docx
-    case .number, .formula: .xlsx
+    case .worksheetText, .number, .formula: .xlsx
     case .slideText: .pptx
     }
   }
@@ -166,6 +168,9 @@ extension Authoring.OfficeTarget {
       } catch PowerPointTextEditor.EditError.unsupportedReplacement {
         throw A.Failure.invalid("Use a single line without tabs, up to 32,767 UTF-16 units")
       }
+    case (.worksheetText(let sheet, let cell, let expected), .text(let text)):
+      return try A.replaceWorksheetText(
+        sheet: sheet, cell: cell, expected: expected, text: text, in: data)
     case (.number(let sheet, let cell, let number), _):
       return try A.editFormulas(
         [.init(sheet: sheet, cell: cell, expected: .number(number), value: try value.numeric())],
@@ -176,7 +181,7 @@ extension Authoring.OfficeTarget {
         in: data)
     default:
       throw A.Failure.invalid(
-        "Supply text for a paragraph, table cell or slide run, or an asset key for a picture")
+        "Supply text for a paragraph, table cell, worksheet label or slide run, or an asset key for a picture")
     }
   }
 }

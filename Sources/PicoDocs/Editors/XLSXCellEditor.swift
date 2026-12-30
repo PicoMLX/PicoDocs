@@ -42,7 +42,7 @@ public struct XLSXCellEditor: Sendable {
         case unsupportedWorkbook
     }
 
-    private typealias StringTable = (strings: [String], plain: [Bool])
+    typealias StringTable = (strings: [String], plain: [Bool])
     private typealias Splice = OOXMLSourceXML.Splice
     private static let maximumPackageBytes = 256 * 1024 * 1024
 
@@ -126,7 +126,7 @@ public struct XLSXCellEditor: Sendable {
         return (sheet.partPath, coordinate)
     }
 
-    private static func resolveValue(
+    static func resolveValue(
         _ cell: XLSXWorksheetSource.Cell, in bytes: [UInt8], package: SpreadsheetPackage, strings: inout StringTable?
     ) throws -> Value {
         guard !cell.unsupported else { throw EditError.unsupportedCell }

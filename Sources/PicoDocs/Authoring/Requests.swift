@@ -27,7 +27,7 @@ extension Authoring {
       .init(.docx, create: ["document", "markdown"], edit: ["office", "replace", "append", "paragraph", "insertAfter", "removeParagraph", "cell", "insertRow", "removeRow", "picture", "replacePicture", "removePicture"],
         inspect: ["paragraph", "tableCell", "picture"]),
       .init(.xlsx, create: ["workbook", "markdown"], edit: ["office", "literalCell", "literalGrid", "formulas"],
-        inspect: ["number", "formula"]),
+        inspect: ["number", "formula", "worksheetText"]),
       .init(.potx, create: ["presentation", "markdown"]),
       .init(
         .pptx, create: ["presentation", "markdown"],
