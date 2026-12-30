@@ -46,6 +46,17 @@ extension Authoring {
         try paragraph(title, count == 0 && level == 1 ? 1_731_466 : 1_731_476 + min(3, level))
       case .paragraph(let value): try paragraph(value, body)
       case .code(let value): try paragraph(value, body, literal: true)
+      case .nestedList(let entries):
+        var available = 10000 - count
+        let list = try Authoring.nestedList(entries) { text in
+          guard available > 0 else { throw Failure.limit("At most 10,000 Pages paragraphs") }
+          available -= 1
+          try checkText(text, limit: 32768)
+        }
+        for line in list.paragraphs() {
+          let marker = line.continuation ? "" : (line.number.map { "\($0). " } ?? "• ")
+          try paragraph(String(repeating: "  ", count: line.level) + marker + line.text, body)
+        }
       case .list(let items, let ordered, let numbers):
         if let numbers {
           guard ordered, numbers.count == items.count,
