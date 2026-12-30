@@ -48,3 +48,23 @@ struct ExcelFunctionTests {
     #expect(throws: A.Failure.self) { try A.xlsx(workbook([source])) }
   }
 }
+
+extension ExcelFunctionTests {
+  @Test func quotedSheetNameIn1904Workbook() throws {
+    let source = try A.xlsx(
+      .init([
+        .init("YEAR(", rows: [[.number(3)]]),
+        .init("Results", rows: [[.calculated("'YEAR('!A1+1")]]),
+      ]))
+    let input = try ChartGridTests().modify(
+      source, "xl/workbook.xml", "<sheets>", #"<workbookPr date1904="1"/><sheets>"#)
+    let output = try A.editFormulas(
+      [.init(sheet: "YEAR(", cell: "A1", expected: .number(3), value: .number(8))], in: input)
+    #expect(try A.formulaTargets(in: output).last?.cached == 9)
+    #expect(throws: A.Failure.self) {
+      try A.editFormulas(
+        [.init(sheet: "YEAR(", cell: "A1", expected: .number(3), value: .formula("YEAR(365)"))],
+        in: input)
+    }
+  }
+}

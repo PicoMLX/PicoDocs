@@ -1,8 +1,10 @@
 import Foundation
 
 extension Authoring.Workbook {
-  func resolvingStoredFormulas(tables: TableReferences) throws -> Self {
-    try FormulaCache(self, stored: true, tables: tables).resolve()
+  func resolvingStoredFormulas(tables: TableReferences, uses1904: Bool) throws -> Self {
+    let cache = try FormulaCache(self, stored: true, tables: tables)
+    cache.uses1904 = uses1904
+    return try cache.resolve()
   }
 
   /// Return an export snapshot. Retain the original workbook for future recalculation.
@@ -17,6 +19,7 @@ extension Authoring.Workbook {
 private final class FormulaCache {
   typealias Address = LocalFormula.Address
   typealias Failure = Authoring.Failure
+  fileprivate var uses1904 = false
   private var book: Authoring.Workbook
   private let tables: TableReferences
   private var names: [String: Int] = [:]
@@ -87,7 +90,7 @@ private final class FormulaCache {
   ) throws -> LocalFormula {
     sourceBudget -= source.utf8.count
     guard sourceBudget >= 0 else { throw Failure.limit("Formula processing exceeds 16 MB") }
-    return try LocalFormula(
+    var parser = try LocalFormula(
       source, at: address, names: names, calculating: calculating, tables: tables
     ) {
       target, aggregate in
@@ -96,6 +99,8 @@ private final class FormulaCache {
       if self.remaining.isMultiple(of: 1024) { try Task.checkCancellation() }
       return try lookup(target, aggregate)
     }
+    parser.uses1904 = uses1904
+    return parser
   }
 
   private func cell(_ address: Address) throws -> Authoring.Cell {
