@@ -11,7 +11,7 @@ struct AuthoringInspectionTests {
     let formats = try JSONDecoder().decode([A.Capability].self, from: data)
     #expect(formats.filter { $0.inspect != nil }.map(\.format) == [.docx, .xlsx, .pptx])
     #expect(formats.first { $0.format == .docx }?.inspect == ["paragraph", "tableCell", "picture"])
-    #expect(formats.first { $0.format == .xlsx }?.inspect == ["number", "formula"])
+    #expect(formats.first { $0.format == .xlsx }?.inspect == ["number", "formula", "worksheetText"])
     #expect(formats.first { $0.format == .pptx }?.inspect == ["slideText"])
     #expect(formats.allSatisfy { $0.edit.contains("office") == ($0.inspect != nil) })
   }
@@ -74,6 +74,32 @@ struct AuthoringInspectionTests {
     #expect(try A.formulaTargets(in: final).last?.cached == 36)
     #expect(throws: A.Failure.self) {
       try A.apply(.office(target: current, value: .text("3")), to: revised)
+    }
+  }
+
+  @Test func markdownTableEditsAreLiteralAndStaleSafe() throws {
+    let source = try A.xlsx(.init(markdown: "| Model | Cost |\n| --- | --- |\n| Café | 20 |"))
+    let page = try A.inspectOffice(source, format: .xlsx, offset: 2, limit: 1)
+    let target = try #require(page.targets.first)
+    guard case .worksheetText("Sheet1", "A2", "Café") = target else {
+      Issue.record("Expected the first data cell")
+      return
+    }
+    let json = try JSONEncoder().encode(A.Edit.office(target: target, value: .text("=東京")))
+    let updated = try A.apply(json: json, to: source, format: .xlsx)
+    let editor = XLSXCellEditor()
+    #expect(try editor.value(at: .init(sheetName: "Sheet1", cell: "A2"), in: updated) == .text("=東京"))
+    #expect(try editor.value(at: .init(sheetName: "Sheet1", cell: "B2"), in: updated) == .text("20"))
+    #expect(throws: A.Failure.self) { try A.apply(json: json, to: updated, format: .xlsx) }
+    #expect(page.nextOffset == 3)
+  }
+
+  @Test func tableHeadersAreExcludedEvenWithSuppliedTargets() throws {
+    let source = try A.xlsx(.init([.init("Plan", rows: [[.text("Item")], [.text("A")]], table: true)]))
+    #expect(try A.inspectOffice(source, format: .xlsx).targets.isEmpty)
+    let target = A.OfficeTarget.worksheetText(sheet: "Plan", cell: "A1", expected: "Item")
+    #expect(throws: A.Failure.self) {
+      try A.apply(.office(target: target, value: .text("New")), to: source)
     }
   }
 

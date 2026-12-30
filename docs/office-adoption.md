@@ -22,7 +22,10 @@ Read the optional `inspect` field in `Authoring.capabilities` to discover target
 | DOCX | `paragraph`, `tableCell` | `text` | Position and exact prior text |
 | DOCX | `picture` | `asset` | Paragraph and inline picture relationship ID |
 | PPTX | `slideText` | Single-line `text` | Literal run, slide and shape identity, position and text |
+| XLSX | `worksheetText` | Plain `text` | Sheet, address and exact previous string |
 | XLSX | `number`, `formula` | `number` or `formula` | Sheet, address and previous number or expression |
+
+Worksheet text follows numeric targets in sheet and cell order. This includes Markdown table exports. Text inspection and replacement require a workbook without formulas, native tables or charts. This avoids changing headers, labels or dependent caches the literal editor cannot synchronize. Rich strings are skipped. A leading equals sign remains literal text.
 
 A picture's alt text and a formula's cached result provide context. Neither is a revision check. The format-specific editors still cover additional operations such as slide moves, Word row insertion and literal spreadsheet text edits. Inspection omits unsupported targets. An edit can still fail, for example if another formula in the workbook cannot be evaluated.
 
