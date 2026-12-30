@@ -4,10 +4,8 @@ extension Authoring {
   public static func xlsx(_ book: Workbook) throws -> Data {
     let t = book.theme ?? .grove
     try t.validate()
-    let sheets = book.sheets
-    guard (1...64).contains(sheets.count) else { throw Failure.limit("Use 1–64 worksheets") }
+    let sheets = try book.resolvingFormulas().sheets
     var pkg = try OOXMLPackageWriter()
-    var names = Set<String>()
     var budget = 32_000_000
     let info = sheets.map { (name: $0.name, rows: [[String]]()) }
     var types = XLSXExporter.contentTypes(sheetCount: sheets.count)
@@ -33,14 +31,10 @@ extension Authoring {
     for (offset, sheet) in sheets.enumerated() {
       let i = offset + 1
       let rows = sheet.rows
-      guard !sheet.name.isEmpty, sheet.name == XLSXExporter.sanitizeSheetName(sheet.name),
-        names.insert(sheet.name.lowercased()).inserted
-      else { throw Failure.invalid("Use distinct legal worksheet names up to 31 characters") }
       let count = rows.map(\.count).max() ?? 0
       guard count > 0, rows.count <= 100000 else {
         throw Failure.limit("Use 1–100,000 nonempty rows")
       }
-      try XLSXExporter.validateDimensions(rows: rows.count, columns: count)
       let range = "A1:" + XLSXExporter.columnName(count) + String(rows.count)
       var xml =
         #"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#
