@@ -24,13 +24,13 @@ extension Authoring {
   }
   public static var capabilities: [Capability] {
     var result: [Capability] = [
-      .init(.docx, create: ["document", "markdown"], edit: ["office", "replace", "append", "paragraph", "insertAfter", "removeParagraph", "cell", "insertRow", "removeRow", "picture", "replacePicture", "removePicture"],
+      .init(.docx, create: ["document", "markdown", "officeTemplate"], edit: ["office", "replace", "append", "paragraph", "insertAfter", "removeParagraph", "cell", "insertRow", "removeRow", "picture", "replacePicture", "removePicture"],
         inspect: ["paragraph", "tableCell", "picture"]),
-      .init(.xlsx, create: ["workbook", "markdown"], edit: ["office", "literalCell", "literalGrid", "formulaGrid", "formulas"],
+      .init(.xlsx, create: ["workbook", "markdown", "officeTemplate"], edit: ["office", "literalCell", "literalGrid", "formulaGrid", "formulas"],
         inspect: ["number", "formula", "worksheetText"]),
       .init(.potx, create: ["presentation", "markdown"]),
       .init(
-        .pptx, create: ["presentation", "markdown"],
+        .pptx, create: ["presentation", "markdown", "officeTemplate"],
         edit: [
           "office", "replace", "move", "duplicate", "remove", "append", "picture", "replacePicture", "cell",
           "notes", "masterFooter",

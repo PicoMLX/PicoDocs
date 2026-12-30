@@ -283,3 +283,16 @@ let revised = try Authoring.editFormulas(changes, in: data)
 This path evaluates all numeric formulas using the same subset as XLSX creation. It refreshes dependent worksheet caches and complete single-column numeric chart series, retains cell formatting and unrelated parts, and requests recalculation on open. The existing literal editor remains available for simple cell changes. Structural grid edits still require literal grids.
 
 Use unprotected transitional worksheets with explicit row and cell addresses and up to one million projected cells overall. Empty tabs are supported. References to omitted blanks expand this budgeted rectangle without adding cells to the file. The path excludes shared or array formulas, calculation chains, calculated table columns, merged cells, macros, external workbooks and unsupported chart ranges. It only interprets text cells as nonnumeric inputs. Use a workbook with supported formulas throughout, even on unchanged worksheets.
+
+## Reusing corporate Office files
+
+Keep a trusted, blank DOCX, PPTX or XLSX and save a Codable field map alongside it. Choose the locations once from inspectOffice. Each invocation takes fresh values and returns a separate package. The original document needs no special placeholder syntax.
+
+```swift
+let page = try Authoring.inspectOffice(original, format: .pptx)
+guard let title = page.targets.first else { return }
+let template = Authoring.OfficeTemplate(.pptx, fields: [.init("customer", title)])
+let proposal = try template.render(from: original, values: ["customer": .text("Northwind")])
+```
+
+Use a name at several distinct locations to repeat a value. The map binds whole editable targets, including single slide runs, Word pictures, simple worksheet text and numeric inputs. Expected text or values protect against stale edits. Numeric changes recalculate together. Use up to 32 locations, 16 MiB input and 64 MiB cumulative input to individual replacements. Editing retains hidden content, external references and metadata. Start from an approved template suitable for the intended recipient. This API does not sanitize documents or guarantee that longer text fits a pre-existing box.
