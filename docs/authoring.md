@@ -57,7 +57,7 @@ GridEdit adds or removes rows and columns in a rectangular Sheet before formulas
 
 ## PDF on Apple platforms
 
-Use `Authoring.pdf(document:assets:)` or `Authoring.pdf(presentation:assets:)` where CoreText, CoreGraphics and ImageIO are available. Reports use Letter paper, repeat table headers, paginate paragraphs and preserve explicit breaks. Slides use one landscape page each. Core Text draws selectable text. The renderer uses plain inline text and local fonts, so wrapping, styles and pagination can differ from Office. Vector charts support up to twelve nonnegative values. Oversize table rows and documents over 1,000 pages are rejected. No production renderer launches an application or resolves a URL.
+Use `Authoring.pdf(document:assets:)` or `Authoring.pdf(presentation:assets:)` where CoreText, CoreGraphics and ImageIO are available. Reports use Letter paper, repeat table headers, paginate paragraphs and preserve explicit breaks. Slides use one landscape page each. Core Text draws selectable text. The renderer uses plain inline text and local fonts, so wrapping, styles and pagination can differ from Office. Vector charts support up to twelve values. Negative bars extend below a shared zero line and use the theme accent. Labels remain selectable, including small measurements in scientific notation. Oversize table rows and documents over 1,000 pages are rejected. No production renderer launches an application or resolves a URL.
 
 ## Apple formats
 

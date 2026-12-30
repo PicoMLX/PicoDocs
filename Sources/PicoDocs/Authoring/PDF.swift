@@ -161,29 +161,43 @@ import Foundation
         case .chart(let frame, let plot):
           let data = plot.sheet.rows.dropFirst()
           let values = data.compactMap { $0.last?.numeric }
-          guard values.count <= 12, values.allSatisfy({ $0 >= 0 }) else {
-            throw Failure.unsupported("PDF charts accept up to 12 nonnegative values")
+          guard (1...12).contains(values.count), values.count == data.count else {
+            throw Failure.unsupported("PDF charts accept 1–12 numeric values")
           }
-          let peak = values.max() ?? 0
+          // Normalize each extent before adding them. A finite positive maximum
+          // minus a finite negative minimum can overflow Double.
+          let high = max(0, values.max() ?? 0)
+          let low = min(0, values.min() ?? 0)
+          let magnitude = max(high, -low)
+          let scale = magnitude > 0 ? magnitude : 1
+          let span = magnitude > 0 ? high / scale - low / scale : 1
+          let height = low < 0 ? 184.0 : 205.0
+          let bottom = frame.y + 63 + height
+          let base = bottom + (low / scale) / span * height
+          if low < 0 {
+            fill(Frame(frame.x, base - 0.5, frame.width, 1), theme.ink)
+          }
           let step = frame.width / Double(values.count)
           try label(
             plot.chart.title, Frame(frame.x, frame.y, frame.width, 34), 18, theme.accent, bold: true
           )
           for (i, row) in data.enumerated() {
             let x = frame.x + Double(i) * step
-            let h = peak > 0 ? values[i] / peak * 205 : 0
-            let base = frame.y + 268
-            fill(Frame(x + step * 0.15, base - h, step * 0.7, h), theme.ink)
+            let value = values[i]
+            let h = (value / scale) / span * height
+            let end = base - h
+            fill(Frame(x + step * 0.15, min(base, end), step * 0.7, abs(h)),
+                 value < 0 ? theme.accent : theme.ink)
             // Foundation's default precision can round small measurements to zero.
             // Keep grouping for ordinary integers and preserve significant digits otherwise.
-            let value = values[i]
-            let amount = value == 0 ? "0" :
-              (value < 1e15 && value.rounded() == value ? value.formatted() : String(value))
+            let grouped = abs(value) < 1e15 && value.rounded() == value
+            let amount = value == 0 ? "0" : (grouped ? value.formatted() : String(value))
+            let labelY = value < 0 ? end + 2 : end - 25
             try label(
-              amount, Frame(x + step * 0.15, base - h - 25, step * 0.8, 24), 17,
+              amount, Frame(x + step * 0.15, labelY, step * 0.8, 24), 17,
               theme.ink, bold: true)
             try label(
-              row.first?.label ?? "", Frame(x + step * 0.15, base + 10, step * 0.85, 55), 16,
+              row.first?.label ?? "", Frame(x + step * 0.15, frame.y + 278, step * 0.85, 55), 16,
               theme.ink)
           }
         }
