@@ -8,6 +8,8 @@ struct OfficeTemplateTests {
 
   @Test(arguments: [A.Format.docx, .pptx, .xlsx])
   func brandedCopy(format: A.Format) throws {
+    let capability = try #require(A.capabilities.first { $0.format == format })
+    #expect(!capability.create.contains("officeTemplate"))
     let original: Data
     let preserved: String
     switch format {
