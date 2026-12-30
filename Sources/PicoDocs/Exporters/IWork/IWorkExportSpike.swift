@@ -2,7 +2,7 @@
 //  IWorkExportSpike.swift
 //  PicoDocs
 //
-//  Research spike notes — there is intentionally NO Pages/Keynote writer.
+//  Legacy IWA research spike notes — there is intentionally NO Pages/Keynote IWA writer.
 //  `ExportableFileType.pages` / `.keynote` report `isImplemented == false`, are not
 //  registered in `DocumentExporterRegistry.default`, and `PicoDocsEngine.write(...)`
 //  throws `PicoDocsError.unableToExportToRequestedFormat` for them.

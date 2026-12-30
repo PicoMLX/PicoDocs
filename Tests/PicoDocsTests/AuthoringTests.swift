@@ -171,3 +171,37 @@ extension AuthoringTests {
     }
   }
 #endif
+extension AuthoringTests {
+  @Test func interchange() throws {
+    let original = try A.keyx(
+      .init([.init("Welcome", image: .init("a", fit: .cover), notes: "Test")]),
+      assets: ["a": .init(Self.png)])
+    let edited = try A.editKeyx(.replace(slide: 1, find: "Welcome", with: "こんにちは 🌍"), in: original)
+    let more = try A.editKeyx(.append(.init("Next")), in: edited)
+    let final = try A.editKeyx(.remove(slide: 2), in: more)
+    let main = try Self.part(final, "main.json")
+    #expect(main.contains("こんにちは 🌍"))
+    #expect(!main.contains("Next"))
+    #expect(try Self.part(original, "Data/image1.png") == Self.part(final, "Data/image1.png"))
+    #expect(throws: A.Failure.self) {
+      try A.editKeyx(.replace(slide: 1, find: "No", with: "A"), in: final)
+    }
+  }
+}
+extension AuthoringTests {
+  @Test func unicodeStorage() throws {
+    let editor = KeynoteTextEditor(experimentalUnicode: true)
+    let data = try Fixture.data("sample", "key")
+    let label = try #require(try editor.textObjects(in: data).first { $0.text == "The problem" })
+    let value = String(repeating: "旅 🏡", count: 35)
+    let result = try editor.replacingText(in: label, with: value, in: data)
+    #expect(try editor.textObjects(in: result).contains { $0.text == value })
+    typealias Builder = PagesConverterTests
+    let root = Builder.lengthField(4, Builder.varintField(1, 42))
+    let body = Builder.lengthField(3, Array("Résumé".utf8))
+    let stream = Builder.makeIWAStream(objects: [(1, 10000, root, [42]), (42, 2001, body, [])])
+    let pages = Builder.makeZip([(name: "Index/Document.iwa", data: Builder.snappyFrame(stream))])
+    let changed = try PagesEditor().replacingSimpleBody(expected: "Résumé", with: value, in: pages)
+    #expect(try PagesEditor().editableText(changed) == value)
+  }
+}

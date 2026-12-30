@@ -80,3 +80,20 @@ extension AuthoringReviewTests {
     }
 }
 #endif
+
+extension AuthoringReviewTests {
+    @Test func keynoteStyleAndAccessibility() throws {
+        typealias Object = [String: Any]
+        let data = try A.keyx(.init([.init("Welcome", image: .init("photo"))]),
+            assets: ["photo": .init(AuthoringTests.png, alt: "Café ☕")])
+        let bytes = try #require(try AuthoringParts(data).files["main.json"])
+        let root = try #require(try JSONSerialization.jsonObject(with: bytes) as? Object)
+        let slides = try #require(root["slides"] as? [Object])
+        let contents = try #require(slides.first?["contents"] as? [Object])
+        let objects = contents.compactMap { $0["object"] as? Object }
+        let boxes = objects.compactMap { $0["textbox"] as? Object }
+        #expect(!boxes.isEmpty && boxes.allSatisfy { $0["stroke"] as? String == "empty" })
+        let photo = try #require(objects.compactMap { $0["image"] as? Object }.first)
+        #expect(photo["description"] as? String == "Café ☕")
+    }
+}
