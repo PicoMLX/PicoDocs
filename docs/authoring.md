@@ -85,6 +85,8 @@ Apple describes [Keynote X](https://support.apple.com/guide/keynote/tana0d19882a
 
 ## One entry point for a local model
 
+See [Inspecting and editing Office files](office-adoption.md) for the paged JSON workflow, host responsibilities and rollout checks.
+
 `Authoring.create(json:assets:)` decodes a Codable `Authoring.Request`. Supply one format and exactly one content field. The same API accepts Swift values. Use `Authoring.capabilities` to distinguish available creation, editing and experimental operations. The host owns file access. Supply bytes as an asset dictionary separately so model output never needs to contain base64. A standalone Markdown image such as `![Illustration](hero)` looks up the key `hero`. Use one per Markdown slide. No URL resolution is performed.
 
 ```json

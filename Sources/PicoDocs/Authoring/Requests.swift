@@ -8,25 +8,33 @@ extension Authoring {
   public struct Capability: Codable, Sendable {
     public let format: Format
     public let create, edit, experimental: [String]
-    init(_ format: Format, create: [String] = [], edit: [String] = [], experimental: [String] = [])
+    /// The target kinds returned by inspectOffice, when available.
+    public let inspect: [String]?
+    init(
+      _ format: Format, create: [String] = [], edit: [String] = [],
+      experimental: [String] = [], inspect: [String]? = nil
+    )
     {
       self.format = format
       self.create = create
       self.edit = edit
       self.experimental = experimental
+      self.inspect = inspect
     }
   }
   public static var capabilities: [Capability] {
     var result: [Capability] = [
-      .init(.docx, create: ["document", "markdown"], edit: ["replace", "append", "paragraph", "insertAfter", "removeParagraph", "cell", "insertRow", "removeRow", "picture", "replacePicture", "removePicture"]),
-      .init(.xlsx, create: ["workbook", "markdown"], edit: ["literalCell", "literalGrid", "formulas"]),
+      .init(.docx, create: ["document", "markdown"], edit: ["office", "replace", "append", "paragraph", "insertAfter", "removeParagraph", "cell", "insertRow", "removeRow", "picture", "replacePicture", "removePicture"],
+        inspect: ["paragraph", "tableCell", "picture"]),
+      .init(.xlsx, create: ["workbook", "markdown"], edit: ["office", "literalCell", "literalGrid", "formulas"],
+        inspect: ["number", "formula"]),
       .init(.potx, create: ["presentation", "markdown"]),
       .init(
         .pptx, create: ["presentation", "markdown"],
         edit: [
-          "replace", "move", "duplicate", "remove", "append", "picture", "replacePicture", "cell",
+          "office", "replace", "move", "duplicate", "remove", "append", "picture", "replacePicture", "cell",
           "notes", "masterFooter",
-        ]),
+        ], inspect: ["slideText"]),
       .init(
         .keyx, create: ["presentation", "markdown"],
         edit: ["replace", "move", "remove", "append", "notes", "cell", "picture", "replacePicture"],
@@ -112,9 +120,13 @@ extension Authoring {
     }
   }
   public static func create(json: Data, assets: Assets = [:]) throws -> Data {
+    try create(decodeRequest(Request.self, json: json), assets: assets)
+  }
+
+  static func decodeRequest<T: Decodable>(_ type: T.Type, json: Data) throws -> T {
+    try Task.checkCancellation()
     guard json.count <= 8_000_000 else { throw Failure.limit("JSON exceeds 8 MB") }
-    let request: Request
-    do { request = try JSONDecoder().decode(Request.self, from: json) } catch let error
+    do { return try JSONDecoder().decode(type, from: json) } catch let error
       as DecodingError
     {
       let context: DecodingError.Context
@@ -127,9 +139,10 @@ extension Authoring {
       let path = context.codingPath.map(\.stringValue).joined(separator: ".")
       throw Failure.invalid("\(path.prefix(200)) \(context.debugDescription.prefix(300))")
     }
-    return try create(request, assets: assets)
   }
+
   public enum Edit: Codable, Sendable {
+    case office(target: OfficeTarget, value: OfficeValue)
     case text(format: Format, change: TextChange)
     case pdf(PDFEdit)
     case native([NativeEdit])
@@ -140,8 +153,39 @@ extension Authoring {
     case formulas([FormulaEdit])
     case xlsx(sheet: String, cell: String, expected: Cell, value: Cell)
   }
+  /// The caller supplies the trusted file format separately from the model's edit.
+  public static func apply(
+    json: Data, to data: Data, format: Format, assets: Assets = [:]
+  ) throws -> Data {
+    let edit = try decodeRequest(Edit.self, json: json)
+    let required: Format
+    switch edit {
+    case .office(let target, _): required = target.format
+    case .text(let kind, _):
+      guard textCapabilities.contains(where: { $0.format == kind }) else {
+        throw Failure.invalid("Choose a text format for a text edit")
+      }
+      required = kind
+    case .native(let changes):
+      guard let first = changes.first, changes.allSatisfy({ $0.format == first.format }) else {
+        throw Failure.invalid("Supply edits for one native format")
+      }
+      required = first.format
+    case .pdf: required = .pdf
+    case .docx: required = .docx
+    case .xlsx, .grid, .formulas: required = .xlsx
+    case .pptx: required = .pptx
+    case .keyx: required = .keyx
+    }
+    guard required == format else {
+      throw Failure.invalid("The edit requires \(required.rawValue). Choose an edit for \(format.rawValue)")
+    }
+    return try apply(edit, to: data, assets: assets)
+  }
+
   public static func apply(_ edit: Edit, to data: Data, assets: Assets = [:]) throws -> Data {
     switch edit {
+    case .office(let target, let value): return try target.replace(with: value, in: data, assets: assets)
     case .text(let format, let change): return try editText(change, in: data, format: format)
     case .pdf(let op): return try editPDF(op, in: data, assets: assets)
     case .native(let changes): return try editNative(changes, in: data)
