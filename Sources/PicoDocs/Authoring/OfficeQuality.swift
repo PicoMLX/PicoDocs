@@ -47,6 +47,20 @@ extension Authoring {
         try Task.checkCancellation()
         var panels = [(Frame, String)]()
         for (index, item) in page.items.enumerated() {
+          if case .table(_, let rows, let size) = item {
+            for (i, row) in rows.enumerated() {
+              let foreground = i == 0 ? page.theme.paper : page.theme.ink
+              let background =
+                i == 0 ? page.theme.ink : i % 2 == 1 ? page.theme.tint : page.theme.paper
+              for (j, cell) in row.enumerated() where !cell.isEmpty {
+                if lowContrast(foreground, background, size: size, bold: i == 0 || j == 0) {
+                  report.add(
+                    .lowContrast, "slide \(s+1), item \(index+1), row \(i+1), column \(j+1)")
+                }
+              }
+            }
+            continue
+          }
           guard case .box(let f, let fill, let text, _, let size, let color, let bold) = item else {
             continue
           }
@@ -57,16 +71,21 @@ extension Authoring {
               other.x <= f.x && other.y <= f.y && other.x + other.width >= f.x + f.width
                 && other.y + other.height >= f.y + f.height
             }?.1 ?? page.background
-          let a = luminance(color)
-          let b = luminance(back)
-          let required = size >= 18 || (bold && size >= 14) ? 3.0 : 4.5
-          if (max(a, b) + 0.05) / (min(a, b) + 0.05) < required {
+          if lowContrast(color, back, size: size, bold: bold) {
             report.add(.lowContrast, "slide \(s+1), item \(index+1)")
           }
         }
       }
     }
     return (data, report)
+  }
+
+  private static func lowContrast(_ color: String, _ back: String, size: Double, bold: Bool) -> Bool
+  {
+    let a = luminance(color)
+    let b = luminance(back)
+    let required = size >= 18 || (bold && size >= 14) ? 3.0 : 4.5
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05) < required
   }
 
   private static func luminance(_ rgb: String) -> Double {
@@ -147,6 +166,7 @@ extension Authoring {
           }
         }
         if e.qualifiedName == "wp:docPr"
+          || (e.qualifiedName == "xdr:cNvPr" && ancestors.last?.qualifiedName == "xdr:nvPicPr")
           || (e.qualifiedName == "p:cNvPr" && ancestors.last?.qualifiedName == "p:nvPicPr")
         {
           if (e.attributes["descr"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
