@@ -9,7 +9,7 @@ extension Authoring {
   }
   public static func wordPictures(in data: Data) throws -> [WordPicture] {
     let xml = try wordParts(data).xml(WordEditor.documentPath)
-    return try WordBlocks(xml).pictures.map(\.info)
+    return try WordBlocks(xml).pictureTargets
   }
 }
 
@@ -19,6 +19,7 @@ private struct InlineImage {
 }
 
 extension WordBlocks {
+  var pictureTargets: [Authoring.WordPicture] { pictures.map(\.info) }
   fileprivate var pictures: [InlineImage] {
     var result: [InlineImage] = []
     for (offset, p) in body.children.filter({ $0.tag == "p" }).enumerated() {

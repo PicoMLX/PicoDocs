@@ -1,0 +1,40 @@
+# Inspecting and editing Office files
+
+A local model can request a page of targets, select one and supply a replacement. The host supplies the current file bytes, format and any approved assets. Use [the creation API](authoring.md#one-entry-point-for-a-local-model) for new files.
+
+~~~swift
+let page = try Authoring.inspectOffice(bytes, format: .docx, limit: 10)
+let response = try JSONEncoder().encode(page)
+// After the caller selects a target and supplies a replacement
+let updated = try Authoring.apply(json: editJSON, to: bytes, format: .docx, assets: assets)
+~~~
+
+For example, if the second paragraph still reads “Draft”, the following edit changes just that paragraph even if another paragraph has identical text.
+
+~~~json
+{"office":{"target":{"paragraph":{"number":2,"expected":"Draft"}},"value":{"text":"Approved"}}}
+~~~
+
+Read the optional `inspect` field in `Authoring.capabilities` to discover target kinds. Copy the returned target unchanged, including native IDs and exact Unicode text. For a smaller model, retain the targets in the caller's request scope and let the model choose an index. Construct `Authoring.Edit.office(target:value:)` using the selected target.
+
+| Format | Targets | Replacement | Guard |
+| --- | --- | --- | --- |
+| DOCX | `paragraph`, `tableCell` | `text` | Position and exact prior text |
+| DOCX | `picture` | `asset` | Paragraph and inline picture relationship ID |
+| PPTX | `slideText` | Single-line `text` | Literal run, slide and shape identity, position and text |
+| XLSX | `number`, `formula` | `number` or `formula` | Sheet, address and previous number or expression |
+
+A picture's alt text and a formula's cached result provide context. Neither is a revision check. The format-specific editors still cover additional operations such as slide moves, Word row insertion and literal spreadsheet text edits. Inspection omits unsupported targets. An edit can still fail, for example if another formula in the workbook cannot be evaluated.
+
+## Paging and recovery
+
+Start at offset zero. Use `nextOffset` on unchanged bytes until absent, even when the page is empty. Each page examines up to 1–100 source targets (default 20) and fits within 64 KiB using the default compact JSON encoder. The `skipped` count reports individually oversized targets on that page. Values are never shortened to fit. Inspection accepts at most 128 MiB of input and can scan the entire package per call. Set separate host budgets for parsing, concurrency, page count and model context.
+
+On a stale target, reread the current file and inspect again. On an unsupported edit, preserve the original and explain the limitation. Reject mismatched formats. The JSON overload accepts all `Authoring.Edit` cases for the selected format. If the tool only permits inspected replacements, construct the typed office edit in the host and allow only targets issued for that file revision.
+
+## Before enabling a shared tool
+
+1. Pin the same reviewed PicoDocs revision in PicoCore, its example and both apps. Expose creation, inspection and editing through PicoCore. Filter capabilities by platform, host policy and experimental status.
+2. Resolve file handles and asset keys within the initiating account and conversation. Treat all returned strings as untrusted content. Bind each page to a file revision and recheck permissions and revision at save time. Use atomic compare-and-write or return a new copy. Two revisions can have identical target values.
+3. Exercise creation, preview, download, reopening and editing in both apps with a local model. Include same-named files in two accounts, stale saves, missing assets, interrupted writes and malformed packages. Verify failures leave the source unchanged.
+4. Start with DOCX, XLSX and PPTX plus PDF export where available. Open representative outputs and edited third-party files in Word, Excel, PowerPoint and supported iWork versions. Check fonts, pagination, overflow, chart results and preserved content after a save and reopen. Keep native iWork creation opt-in during compatibility testing. Offer the matching Office format for older readers.

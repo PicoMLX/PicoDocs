@@ -3,7 +3,7 @@ import SwiftSoup
 import ZIPFoundation
 
 /// An independently addressable literal run in a slide's own shape tree.
-public struct PowerPointTextRun: Equatable, Sendable {
+public struct PowerPointTextRun: Codable, Equatable, Sendable {
     public let slideID: UInt32
     public let slideNumber: Int
     public let shapeID: UInt32
@@ -40,7 +40,12 @@ public struct PowerPointTextEditor: Sendable {
     /// Returns supported runs in slide, shape, paragraph, and run order.
     /// All numbers other than native IDs are one-based.
     public func textRuns(in data: Data) throws -> [PowerPointTextRun] {
+        try runs(in: data, requireEditable: false)
+    }
+
+    func runs(in data: Data, requireEditable: Bool) throws -> [PowerPointTextRun] {
         var deck = try Deck(data)
+        guard !requireEditable || !deck.isProtected else { throw EditError.unsupportedPresentation }
         var remaining = 32 * 1024 * 1024
         var result: [PowerPointTextRun] = []
         for slide in deck.slides {
