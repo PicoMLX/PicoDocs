@@ -11,6 +11,15 @@ extension Authoring {
     case absolute = "ABS"
     case round = "ROUND"
     case conditional = "IF"
+    case conditionalSum = "SUMIF"
+    case conditionalCount = "COUNTIF"
+    case conditionalAverage = "AVERAGEIF"
+    case sumProduct = "SUMPRODUCT"
+    case xlookup = "XLOOKUP"
+    case date = "DATE"
+    case year = "YEAR"
+    case month = "MONTH"
+    case day = "DAY"
   }
 }
 
@@ -28,9 +37,22 @@ struct LocalFormula {
   private let origin: Address
   private let tables: TableReferences
   private let tableOnly: Bool
+  var uses1904 = false
   private let lookup: Lookup
   private var calculating: Bool
   private var i = 0
+  private var prefixes: [Int] = []
+
+  /// Add the OOXML compatibility prefix only at parsed function tokens.
+  func storedSource(_ source: String) throws -> String {
+    if prefixes.isEmpty { return source }
+    guard bytes.count + prefixes.count * 6 <= 2048 else {
+      throw Failure.limit("Stored formula exceeds 2048 bytes")
+    }
+    var result = bytes
+    for point in prefixes.reversed() { result.insert(contentsOf: "_xlfn.".utf8, at: point) }
+    return String(decoding: result, as: UTF8.self)
+  }
   // Only populated during structural edits. The parser knows which identifiers
   // are sheet names, coordinates and the inherited sheet of a range endpoint.
   private var shift: GridShift?
@@ -130,8 +152,11 @@ struct LocalFormula {
       value = n
     } else {
       let start = i
+      let prefixed = bytes[i...].starts(with: "_xlfn.XLOOKUP(".utf8)
+      if prefixed { i += 6 }
       let word = letters()
       if take(40) {
+        if !prefixed && word == "XLOOKUP" { prefixes.append(start) }
         value = try function(word, depth: depth + 1)
         guard take(41) else { throw invalid }
       } else {
@@ -267,6 +292,11 @@ struct LocalFormula {
     guard depth < 32 else { throw invalid }
     guard let function = Authoring.FormulaFunction(rawValue: word) else { throw invalid }
     switch function {
+    case .conditionalSum, .conditionalCount, .conditionalAverage, .sumProduct, .xlookup:
+      return try rangeFunction(function, depth: depth)
+    case .date, .year, .month, .day:
+      guard !uses1904 else { throw Failure.unsupported("Date formulas require the Excel 1900 date system") }
+      return try dateFunction(function, depth: depth)
     case .conditional:
       let choose = try condition(depth)
       guard take(44) else { throw invalid }
@@ -339,5 +369,143 @@ struct LocalFormula {
       value /= Double(count)
     }
     return try checked(value)
+  }
+}
+
+extension LocalFormula {
+  private struct Region {
+    let start: Address
+    let width, height: Int
+    func address(_ i: Int) -> Address {
+      .init(sheet: start.sheet, row: start.row + i / width, column: start.column + i % width)
+    }
+  }
+
+  private mutating func region() throws -> Region {
+    let a: Address
+    let b: Address
+    if let field = try structured() {
+      a = field.0
+      b = field.1 ?? field.0
+    } else {
+      a = try reference()
+      b = take(58) ? try coordinate(sheet: a.sheet) : a
+    }
+    guard a.column <= b.column, a.row <= b.row else { throw invalid }
+    let rect = Region(start: a, width: b.column - a.column + 1, height: b.row - a.row + 1)
+    guard rect.width * rect.height <= 100_000 else {
+      throw Failure.limit("Formula range exceeds 100,000 cells")
+    }
+    return rect
+  }
+
+  private mutating func rangeFunction(_ fn: Authoring.FormulaFunction, depth: Int) throws -> Double
+  {
+    var threshold = 0.0
+    if fn == .xlookup {
+      threshold = try expression(depth)
+      guard take(44) else { throw invalid }
+    }
+    let lhs = try region()
+    guard take(44) else { throw invalid }
+    var op = "="
+    var rhs: Region?
+    if fn == .xlookup || fn == .sumProduct {
+      rhs = try region()
+      if fn == .xlookup && lhs.width != 1 && lhs.height != 1 { throw invalid }
+    } else {
+      if take(34) {
+        if take(60) {
+          op = take(61) ? "<=" : take(62) ? "<>" : "<"
+        } else if take(62) {
+          op = take(61) ? ">=" : ">"
+        } else {
+          _ = take(61)
+        }
+        let negative = take(45)
+        var value = try digits()
+        if take(46) { value += "." + (try digits()) }
+        guard take(34), let n = Double(value), n.isFinite else { throw invalid }
+        threshold = negative ? -n : n
+      } else {
+        threshold = try expression(depth)
+      }
+      if fn != .conditionalCount && take(44) { rhs = try region() }
+    }
+    if let rhs, rhs.width != lhs.width || rhs.height != lhs.height { throw invalid }
+    if shift != nil || tableOnly { return 0 }
+    var total = 0.0
+    var count = 0
+    var matched: Double?
+    for offset in 0..<(lhs.width * lhs.height) {
+      let a = try lookup(lhs.address(offset), true)
+      let b = try rhs.map { try lookup($0.address(offset), true) } ?? a
+      guard calculating else { continue }
+      if fn == .sumProduct {
+        total += (a ?? 0) * (b ?? 0)
+        continue
+      }
+      guard let a else { throw Failure.unsupported("Use a numeric lookup or criteria range") }
+      let include: Bool
+      switch op {
+      case "<": include = a < threshold
+      case ">": include = a > threshold
+      case "<=": include = a <= threshold
+      case ">=": include = a >= threshold
+      case "<>": include = a != threshold
+      default: include = a == threshold
+      }
+      if include {
+        if fn == .xlookup, matched == nil {
+          guard let b else { throw Failure.unsupported("Select a numeric lookup result") }
+          matched = b
+        }
+        if let b {
+          count += 1
+          total += b
+        }
+      }
+    }
+    guard calculating else { return 0 }
+    switch fn {
+    case .xlookup:
+      guard let matched else { throw Failure.invalid("No exact XLOOKUP match") }
+      return matched
+    case .conditionalCount: return Double(count)
+    case .conditionalAverage:
+      guard count > 0 else { throw Failure.invalid("AVERAGEIF needs a matching number") }
+      return try checked(total / Double(count))
+    default: return try checked(total)
+    }
+  }
+
+  private mutating func dateFunction(_ fn: Authoring.FormulaFunction, depth: Int) throws -> Double {
+    let first = try expression(depth)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    if fn == .date {
+      guard take(44) else { throw invalid }
+      let month = try expression(depth)
+      guard take(44) else { throw invalid }
+      let day = try expression(depth)
+      guard calculating else { return 0 }
+      guard (1900..<10000).contains(first), (1..<13).contains(month), (1..<32).contains(day) else {
+        throw invalid
+      }
+      if Int(first) == 1900 && Int(month) == 2 && Int(day) == 29 { return 60 }
+      let parts = DateComponents(year: Int(first), month: Int(month), day: Int(day))
+      guard parts.isValidDate(in: calendar), let date = calendar.date(from: parts) else {
+        throw invalid
+      }
+      let serial = (date.timeIntervalSince1970 / 86400).rounded() + 25569
+      return serial <= 60 ? serial - 1 : serial
+    }
+    guard calculating else { return 0 }
+    guard first >= 1, first < 2_958_466 else { throw invalid }
+    let serial = first.rounded(.down)
+    if serial == 60 { return fn == .year ? 1900 : fn == .month ? 2 : 29 }
+    let date = Date(timeIntervalSince1970: (serial + (serial < 60 ? 1 : 0) - 25569) * 86400)
+    return Double(
+      calendar.component(fn == .year ? .year : fn == .month ? .month : .day, from: date))
   }
 }

@@ -367,3 +367,9 @@ The test fixtures `openpyxl-sparse.xlsx` and `xlsxwriter-markets.xlsx` were gene
 Set `presentation.continuations` to true to split longer text and textImage bodies and balance large table or comparison slides across pages. Pagination repeats titles and table headers, retains images and places speaker notes on the first page of each group. Explicit coordinates and other layouts stay as authored. The default retains the requested slide count. Use `try deck.paginated()` to inspect the resulting deck before editing by slide number. Choose `.iris` or `.graphite` for additional color and font presets.
 
 Canvas outputs (PPTX, POTX, slide PDF and Keynote X) use local Core Text line measurement on Apple platforms and estimated widths elsewhere. Call `Authoring.layoutWarnings(deck, assets: assets)` for text under 14 points or overlapping content frames. Warnings use one-based output slide and item indices. They include intentional overlays and exclude decorative fills. They cannot predict every font substitution, animation, master or viewer difference. Check important documents in the recipient application.
+
+### Additional local Excel functions
+
+The evaluator supports numeric COUNTIF, SUMIF and AVERAGEIF criteria (a number, a numeric expression or a quoted numeric comparison like `">=20"`), two equal-size ranges for SUMPRODUCT, and three-argument numeric XLOOKUP with exact first-match semantics. Use aligned, equally sized ranges and numeric criteria or lookup cells. XLOOKUP uses a single row or column and serializes with the Excel `_xlfn.` prefix. Text, wildcards and approximate matching are unsupported.
+
+DATE accepts valid dates in 1900–9999. YEAR, MONTH and DAY interpret positive Excel serials using the 1900 date system, including serial 60. Date overflow, two-digit years, the 1904 system and locale-dependent date strings are outside this subset. Grid changes translate ranges before recomputing the caches.
