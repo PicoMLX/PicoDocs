@@ -51,7 +51,7 @@ struct GridParts {
           let type = link.attributes["Type"]?.split(separator: "/").last,
           [
             "officeDocument", "core-properties", "extended-properties", "custom-properties",
-            "worksheet", "styles", "theme",
+            "worksheet", "styles", "theme", "sharedStrings",
           ].contains(String(type))
         else { throw Self.unsupported }
       }
