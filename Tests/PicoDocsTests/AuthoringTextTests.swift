@@ -95,3 +95,24 @@ struct AuthoringTextTests {
     }
   }
 }
+
+extension AuthoringTextTests {
+  @Test func unicodeFallbackScope() throws {
+    let op = A.Edit.text(format: .rtf, change: .replace(find: "b", with: "X"))
+    for source in [
+      #"{\rtf1\ansi\pard\uc2\u945ab tail}"#,
+      #"{\rtf1\ansi\pard\uc2\u945\'61b tail}"#,
+      #"{\rtf1\ansi\pard\uc2{\uc0}\u945ab tail}"#,
+    ] {
+      #expect(throws: (any Error).self) { try A.apply(op, to: Data(source.utf8)) }
+    }
+    for source in [
+      #"{\rtf1\ansi\pard\uc0\u945b}"#,
+      #"{\rtf1\ansi\pard\uc1\u945\'61b}"#,
+      #"{\rtf1\ansi\pard\uc0{\uc2}\u945b}"#,
+    ] {
+      let edited = try A.apply(op, to: Data(source.utf8))
+      #expect(String(decoding: edited, as: UTF8.self).contains(#"{\uc1 X}"#))
+    }
+  }
+}

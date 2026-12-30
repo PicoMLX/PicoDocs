@@ -35,6 +35,9 @@ enum SimpleRTF {
     }
     var i = 0
     var depth = 0
+    var fallbackLength = 1
+    var savedLengths: [Int] = []
+    var fallback = 0
     var body = false
     var span: Range<Int>?
     let malformed = Failure.invalid("Malformed or unsupported RTF structure")
@@ -45,9 +48,14 @@ enum SimpleRTF {
       i += 1
       switch byte {
       case 123:
+        fallback = 0
+        savedLengths.append(fallbackLength)
         depth += 1
         guard depth <= 128 else { throw malformed }
       case 125:
+        fallback = 0
+        guard let previous = savedLengths.popLast() else { throw malformed }
+        fallbackLength = previous
         depth -= 1
         if depth == 0 {
           guard bytes[i...].allSatisfy({ [10, 13, 32, 9].contains($0) }) else { throw malformed }
@@ -64,6 +72,7 @@ enum SimpleRTF {
             i += 2
           }
           i += 1
+          if fallback > 0 { fallback -= 1 }
           continue
         }
         let wordStart = i
@@ -76,16 +85,36 @@ enum SimpleRTF {
         else {
           throw Failure.unsupported("Use a text-only RTF without fields or attachments")
         }
-        if depth == 1 && word == "pard" { body = true }
+        let numberStart = i
         if i < bytes.count && bytes[i] == 45 { i += 1 }
         while i < bytes.count && (48...57).contains(bytes[i]) { i += 1 }
+        let parameter = numberStart..<i
         if i < bytes.count && bytes[i] == 32 { i += 1 }
-        if word == "u", let range = candidate, range.lowerBound == i {
-          throw Failure.unsupported("Cannot edit an RTF fallback character")
+        // A control word or escaped character counts as a single fallback
+        // unit. Group delimiters end fallback early and restore scoped \uc.
+        if fallback > 0 {
+          fallback -= 1
+          continue
         }
+        if depth == 1 && word == "pard" { body = true }
+        if word == "uc" || word == "u" {
+          guard parameter.count <= 7,
+            let n = Int(String(decoding: bytes[parameter], as: UTF8.self))
+          else { throw malformed }
+          if word == "uc" {
+            guard (0...32767).contains(n) else { throw malformed }
+            fallbackLength = n
+          } else {
+            fallback = fallbackLength
+          }
+        }
+      case 10, 13: continue
       default:
         while i < bytes.count && ![92, 123, 125, 10, 13].contains(bytes[i]) { i += 1 }
-        if depth == 1, body, let match = candidate, match.lowerBound >= start, match.upperBound <= i
+        let suppressed = min(fallback, i - start)
+        fallback -= suppressed
+        if depth == 1, body, let match = candidate,
+          match.lowerBound >= start + suppressed, match.upperBound <= i
         {
           span = match
         }
