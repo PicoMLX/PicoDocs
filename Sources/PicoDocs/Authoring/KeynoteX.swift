@@ -209,7 +209,7 @@ private struct KeynoteX {
       [prefix + "text", prefix + "text-run"].contains(tag), let text = object["string"] as? String,
       let range = text.range(of: find, options: .literal)
     {
-      guard matches == 0, text[range.upperBound...].range(of: find, options: .literal) == nil else {
+      guard matches == 0, text.range(of: find, options: [.literal, .backwards]) == range else {
         throw Authoring.Failure.stale("Ambiguous match")
       }
       object["string"] = text.replacingCharacters(in: range, with: value)
