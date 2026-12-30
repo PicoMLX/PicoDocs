@@ -109,8 +109,11 @@ private struct NativeGrid {
     case .number(let number, let format) where format == nil || format == .general:
       guard number.isFinite,
         let decimal = Decimal(string: String(number), locale: Locale(identifier: "en_US_POSIX")),
-        NSDecimalNumber(decimal: decimal).doubleValue == number,
-        let bytes = NumbersDecimal128.encode(decimal)
+        // Verify the stored decimal directly. Converting through NSDecimalNumber.doubleValue
+        // can introduce a one-ULP error for everyday prices such as 19.99.
+        number == 0 || decimal != 0,
+        let bytes = NumbersDecimal128.encode(decimal),
+        NumbersDecimal128.value(in: bytes, at: 0) == decimal
       else {
         throw Failure.invalid("Use a finite representable Numbers decimal")
       }
