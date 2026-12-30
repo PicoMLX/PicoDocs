@@ -162,3 +162,78 @@ private struct Body {
         return changed
     }
 }
+
+extension PagesEditor {
+    /// Experimental. Edit within a single run of a one-field storage and rebase
+    /// the known TSWP run tables. References, attachments and paragraph boundaries
+    /// survive unchanged. Refuse a layout we cannot account for.
+    public func replacingPhrase(_ find: String, with value: String, in data: Data) throws -> Data {
+        let package = try IWAEditingPackage(data)
+        let bytes = try package.stream(at: Self.path)
+        let record = try storage(in: bytes)
+        let snapshot = try body(in: bytes)
+        guard LegacyText.supported(find), value.isEmpty || LegacyText.supported(value),
+              snapshot.runs.count == 1, snapshot.text.utf8.count <= 4_000_000 else {
+            throw Authoring.Failure.unsupported("Replace one plain phrase in a single Pages storage field")
+        }
+        guard let indices = snapshot.text.range(of: find, options: .literal),
+              indices == snapshot.text.range(of: find, options: [.literal, .backwards]),
+              snapshot.text.indices.contains(indices.lowerBound),
+              indices.upperBound == snapshot.text.endIndex || snapshot.text.indices.contains(indices.upperBound) else {
+            throw Authoring.Failure.stale("Choose a unique complete Pages phrase")
+        }
+        let unitsRange = NSRange(indices, in: snapshot.text)
+        let range = unitsRange.location..<(unitsRange.location + unitsRange.length)
+        guard !snapshot.smartFields.contains(where: { $0.overlaps(range) }) else {
+            throw PicoDocsError.editCrossesBoundary(kind: .field)
+        }
+        if find.utf8.elementsEqual(value.utf8) { return data }
+        let text = snapshot.text.replacingCharacters(in: indices, with: value)
+        guard !text.isEmpty, text.utf8.count <= 4_000_000 else { throw PicoDocsError.documentTypeNotSupported }
+        let delta = value.utf16.count - range.count
+        let units = snapshot.text.utf16.count
+        let fields = try IWAEditWire.fields(in: bytes, range: record.payload)
+        let limit = IWAEditingPackage.maximumStreamBytes
+        let unsupported = PicoDocsError.documentTypeNotSupported
+        var changes: [IWAEditWire.Splice] = []
+        var seen = Set<Int>()
+        for field in fields {
+            guard seen.insert(field.number).inserted else { throw unsupported }
+            switch field.number {
+            case 1, 10: guard field.scalar != nil else { throw unsupported }
+            case 2: guard field.wireType == 2 else { throw unsupported }
+            case 3: changes.append(try IWAEditWire.replacing(field, with: Array(text.utf8)))
+            case 5, 6, 7, 8, 9, 11, 12, 14, 17, 19, 24, 28:
+                guard field.wireType == 2 else { throw unsupported }
+                var entries: [IWAEditWire.Splice] = []
+                var previous = -1
+                for entry in try IWAEditWire.fields(in: bytes, range: field.value) {
+                    guard entry.number == 1, entry.wireType == 2 else { throw unsupported }
+                    let offsets = try IWAEditWire.fields(in: bytes, range: entry.value).filter { $0.number == 1 }
+                    guard offsets.count == 1, let index = offsets.first, let raw = index.scalar,
+                          let offset = Int(exactly: raw), offset > previous, offset <= units else { throw unsupported }
+                    previous = offset
+                    if offset > range.lowerBound && offset < range.upperBound {
+                        throw PicoDocsError.editCrossesBoundary(kind: .object)
+                    }
+                    guard delta != 0, offset >= range.upperBound else { continue }
+                    // Removing the last character of a styled run could leave two starts at the same offset.
+                    if value.isEmpty && offset == range.upperBound { throw unsupported }
+                    let splice = IWAEditWire.Splice(range: index.value, bytes: IWAEditWire.varint(offset + delta))
+                    let updated = try IWAEditWire.applying([splice], to: bytes, in: entry.value, maximumBytes: limit)
+                    entries.append(try IWAEditWire.replacing(entry, with: updated))
+                }
+                if !entries.isEmpty {
+                    let table = try IWAEditWire.applying(entries, to: bytes, in: field.value, maximumBytes: limit)
+                    changes.append(try IWAEditWire.replacing(field, with: table))
+                }
+            default: throw unsupported
+            }
+        }
+        let payload = try IWAEditWire.applying(changes, to: bytes, in: record.payload, maximumBytes: limit)
+        let stream = try IWAEditWire.applying(IWAEditWire.replacing(record, with: payload),
+                                              to: bytes, in: bytes.indices, maximumBytes: limit)
+        guard try body(in: stream).text.utf8.elementsEqual(text.utf8) else { throw PicoDocsError.fileCorrupted }
+        return try package.replacingStreams([Self.path: stream])
+    }
+}
