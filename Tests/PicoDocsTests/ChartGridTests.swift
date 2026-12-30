@@ -115,6 +115,27 @@ struct ChartGridTests {
     #expect(try AuthoringTests.part(first, chart).contains("$C$2:$C$4"))
   }
 
+  @Test func preserveCategoryLineEndings() throws {
+    let input = try example()
+    let label = "A\rB\nC"
+    let added = try change(input, .insertRow(3, [.text(label), .number(1), .number(4)]))
+    #expect(try AuthoringParts(added).xml(chart).all("c:v")[1].text == label)
+    #expect(try AuthoringTests.part(added, chart).contains("A&#13;B"))
+  }
+
+  @Test func anchorWithinOneCell() throws {
+    let converted = try modify(example(), drawing, "oneCellAnchor", "twoCellAnchor")
+    let anchor =
+      "<xdr:to><xdr:col>0</xdr:col><xdr:colOff>400</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>600</xdr:rowOff></xdr:to>"
+    let small = try modify(converted, drawing, #"<xdr:ext cx="6200000" cy="3487500"/>"#, anchor)
+    let moved = try change(small, .insertRow(3, [.text("Q"), .number(1), .number(2)]))
+    #expect(
+      try AuthoringTests.part(moved, drawing).contains(
+        anchor.replacingOccurrences(of: ">5<", with: ">6<")))
+    let flat = try modify(small, drawing, ">600</xdr:rowOff>", ">0</xdr:rowOff>")
+    #expect(throws: A.Failure.self) { try change(flat, .removeRow(2)) }
+  }
+
   @Test func invalidChanges() throws {
     let data = try example()
     for edit in [
