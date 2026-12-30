@@ -214,7 +214,7 @@ public struct XLSXCellEditor: Sendable {
         }
     }
 
-    private static func requestRecalculation(in data: Data) throws -> Data? {
+    static func requestRecalculation(in data: Data) throws -> Data? {
         let bytes = Array(data)
         var root: OOXMLSourceXML.Element?
         var calculation: OOXMLSourceXML.Element?

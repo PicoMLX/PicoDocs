@@ -1,6 +1,10 @@
 import Foundation
 
 extension Authoring.Workbook {
+  func resolvingStoredFormulas() throws -> Self {
+    try FormulaCache(self, stored: true).resolve()
+  }
+
   /// Return an export snapshot. Retain the original workbook for future recalculation.
   /// Explicit caller-provided formula caches are trusted numeric inputs.
   public func resolvingFormulas() throws -> Self {
@@ -17,8 +21,10 @@ private final class FormulaCache {
   private var names: [String: Int] = [:]
   private var remaining = 2_000_000
   private var sourceBudget = 16_000_000
+  private var bounds: [(width: Int, height: Int)] = []
+  private var projection = 1_000_000
 
-  init(_ book: Authoring.Workbook) throws {
+  init(_ book: Authoring.Workbook, stored: Bool = false) throws {
     self.book = book
     guard (1...64).contains(book.sheets.count) else { throw Failure.limit("Use 1–64 worksheets") }
     for (index, sheet) in book.sheets.enumerated() {
@@ -29,8 +35,15 @@ private final class FormulaCache {
         throw Failure.invalid("Use distinct legal worksheet names up to 31 characters")
       }
       guard sheet.rows.count <= 100000 else { throw Failure.limit("Use up to 100,000 rows") }
-      try XLSXExporter.validateDimensions(
-        rows: sheet.rows.count, columns: sheet.rows.map(\.count).max() ?? 0)
+      let width = sheet.rows.map(\.count).max() ?? 0
+      try XLSXExporter.validateDimensions(rows: sheet.rows.count, columns: width)
+      if stored {
+        bounds.append((width, sheet.rows.count))
+        projection -= width * sheet.rows.count
+        guard projection >= 0 else {
+          throw Failure.limit("Use at most one million projected cells")
+        }
+      }
     }
   }
 
@@ -81,6 +94,19 @@ private final class FormulaCache {
     let rows = book.sheets[address.sheet].rows
     guard rows.indices.contains(address.row), rows[address.row].indices.contains(address.column)
     else {
+      // XLSX omits empty cells, including trailing blanks in referenced ranges.
+      // Count the implied rectangle but do not allocate or serialize the blanks.
+      if !bounds.isEmpty {
+        let old = bounds[address.sheet]
+        let width = max(old.width, address.column + 1)
+        let height = max(old.height, address.row + 1)
+        guard height <= 100_000, height <= (projection + old.width * old.height) / width else {
+          throw Failure.limit("Formula references exceed the worksheet projection budget")
+        }
+        projection -= width * height - old.width * old.height
+        bounds[address.sheet] = (width, height)
+        return .empty
+      }
       throw Failure.invalid(
         "Reference \(address.a1) outside supplied grid in \(book.sheets[address.sheet].name)")
     }
