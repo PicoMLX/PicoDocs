@@ -54,7 +54,10 @@ final class OOXMLSourceXML: NSObject, XMLParserDelegate {
         }
         let delegate = OOXMLSourceXML(bytes: Array(data), unsupported: unsupported, textElements: textElements,
                                        allowsHTMLDoctype: allowsHTMLDoctype, visit: visit)
-        let parser = XMLParser(data: data)
+        // Feed large parts incrementally. FoundationXML on Linux can otherwise
+        // pass a single buffer exceeding the parser's lookahead limit.
+        let parser = data.count > 8 * 1024 * 1024
+            ? XMLParser(stream: InputStream(data: data)) : XMLParser(data: data)
         parser.shouldProcessNamespaces = true
         parser.shouldResolveExternalEntities = false
         parser.delegate = delegate
