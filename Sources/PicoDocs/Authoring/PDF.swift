@@ -230,6 +230,11 @@ import Foundation
           try paragraph(value, level == 1 ? 27 : 17, heading: true)
         case .paragraph(let value): try paragraph(value)
         case .code(let code): try paragraph(code, 11, literal: true)
+        case .nestedList(let entries):
+          for line in try Authoring.nestedList(entries).paragraphs() {
+            let marker = line.continuation ? "" : (line.number.map { "\($0). " } ?? "•  ")
+            try paragraph(marker + line.text, indent: 12 + 18 * Double(line.level))
+          }
         case .list(let lines, let ordered, let numbers):
           for (i, line) in lines.enumerated() {
             try paragraph((ordered ? "\(numbers?[i] ?? i + 1). " : "•  ") + line, indent: 12)
