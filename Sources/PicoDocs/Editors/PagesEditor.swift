@@ -27,7 +27,21 @@ public struct PagesEditor: DocumentEditor {
         return EditResult(data: changed ? try package.replacingStreams([Self.path: stream]) : data, applied: counts)
     }
 
-    private func body(in stream: [UInt8]) throws -> Body {
+    /// Replace a simple, single-line body without guessing at attachments or
+    /// indexed style metadata in a richer document. Experimental.
+    public func replacingSimpleBody(expected: String, with value: String, in data: Data) throws -> Data {
+        let package = try IWAEditingPackage(data)
+        let stream = try package.stream(at: Self.path)
+        let record = try storage(in: stream)
+        guard let range = try KeynoteTextEditor.simpleText(in: stream, payload: record.payload, unicode: true),
+              stream[range].elementsEqual(expected.utf8) else {
+            throw Authoring.Failure.unsupported("Expected one matching single-style Pages body")
+        }
+        let result = try LegacyText.rewrite(value, range: range, in: stream)
+        return try package.replacingStreams([Self.path: result])
+    }
+
+    private func storage(in stream: [UInt8]) throws -> IWAEditWire.Object {
         let objects = try IWAEditWire.objects(in: stream)
         // TP.DocumentArchive field 4 references the main text storage. Other
         // kind-0 storages (e.g. text boxes) may share this component.
@@ -41,6 +55,11 @@ public struct PagesEditor: DocumentEditor {
         guard ids.count == 1, let id = ids.first?.scalar else { throw PicoDocsError.fileCorrupted }
         let storages = objects.filter { $0.identifier == id && $0.type == 2001 }
         guard storages.count == 1, let storage = storages.first else { throw PicoDocsError.fileCorrupted }
+        return storage
+    }
+
+    private func body(in stream: [UInt8]) throws -> Body {
+        let storage = try storage(in: stream)
         let fields = try IWAEditWire.fields(in: stream, range: storage.payload)
         let kinds = fields.filter { $0.number == 1 }
         guard kinds.count <= 1, kinds.allSatisfy({ $0.scalar == 0 }) else {

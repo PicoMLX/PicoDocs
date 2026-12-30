@@ -140,10 +140,49 @@ public struct NumbersCellEditor: Sendable {
         return lhs == rhs
     }
 
-    private static func target(
+    /// Experimental fixed-width literal storage. Formula caches and controls
+    /// are deliberately excluded. Dates use the native 2001 epoch.
+    public enum Scalar: Sendable, Equatable, Codable {
+        case date(Date)
+        case boolean(Bool)
+    }
+
+    public func replacingScalar(at address: Address, expected: Scalar, with value: Scalar, in data: Data) throws -> Data {
+        let package = try IWAEditingPackage(data)
+        let reader = try NumbersCellReader(package: package, editing: true)
+        var streams: [String: [UInt8]] = [:]
+        guard let (bytes, cell) = try Self.rawCell(address, reader: reader, package: package, streams: &streams),
+              cell.count >= 20 else { throw EditError.unsupportedCell }
+        let start = cell.lowerBound
+        let flags = Self.word(bytes, at: start + 8)
+        let range = (start + 12)..<(start + 20)
+        let old = Double(bitPattern: bytes[range].reversed().reduce(UInt64(0)) { ($0 << 8) | UInt64($1) })
+        let replacement: Double
+        switch (bytes[start + 1], expected, value) {
+        case (5, .date(let date), .date(let updated)):
+            guard flags & 4 != 0, flags & ~0x8064 == 0 else { throw EditError.unsupportedCell }
+            guard old == date.timeIntervalSinceReferenceDate else { throw EditError.staleValue }
+            replacement = updated.timeIntervalSinceReferenceDate
+            guard replacement.isFinite, abs(replacement) < 253_402_300_800 else { throw EditError.invalidReplacement }
+        case (6, .boolean(let flag), .boolean(let updated)):
+            guard flags & 2 != 0, flags & ~0x62 == 0 else { throw EditError.unsupportedCell }
+            guard old == (flag ? 1 : 0) else { throw EditError.staleValue }
+            replacement = updated ? 1 : 0
+        default:
+            throw EditError.unsupportedCell
+        }
+        guard cell.count == 20 + (flags.nonzeroBitCount - 1) * 4 else { throw EditError.unsupportedCell }
+        let path = try reader.editLocation(sheetID: address.sheetID, modelID: address.modelID,
+                                           row: address.row, column: address.column).tilePath
+        var output = bytes
+        output.replaceSubrange(range, with: withUnsafeBytes(of: replacement.bitPattern.littleEndian) { Array($0) })
+        return try package.replacingStreams([path: output])
+    }
+
+    private static func rawCell(
         _ address: Address, reader: NumbersCellReader, package: IWAEditingPackage,
-        streams: inout [String: [UInt8]], tables: inout [UInt64: NumbersPlainTextTable]
-    ) throws -> Target? {
+        streams: inout [String: [UInt8]]
+    ) throws -> ([UInt8], Range<Int>)? {
         let location = try reader.editLocation(sheetID: address.sheetID, modelID: address.modelID,
                                                row: address.row, column: address.column)
         let bytes = try stream(at: location.tilePath, from: package, cache: &streams)
@@ -168,6 +207,16 @@ public struct NumbersCellEditor: Sendable {
         guard let legacy, legacy.count == 12, bytes[legacy.lowerBound] == 4,
               bytes[(legacy.lowerBound + 1)..<legacy.upperBound].allSatisfy({ $0 == 0 }),
               cell.count >= 12, bytes[cell.lowerBound] == 5 else { throw EditError.unsupportedCell }
+        return (bytes, cell)
+    }
+
+    private static func target(
+        _ address: Address, reader: NumbersCellReader, package: IWAEditingPackage,
+        streams: inout [String: [UInt8]], tables: inout [UInt64: NumbersPlainTextTable]
+    ) throws -> Target? {
+        guard let (bytes, cell) = try rawCell(address, reader: reader, package: package, streams: &streams) else { return nil }
+        let location = try reader.editLocation(sheetID: address.sheetID, modelID: address.modelID,
+                                               row: address.row, column: address.column)
         let start = cell.lowerBound
         let flags = word(bytes, at: start + 8)
         switch bytes[start + 1] {

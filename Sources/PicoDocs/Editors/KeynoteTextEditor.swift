@@ -12,7 +12,11 @@ public struct KeynoteTextObject: Equatable, Sendable {
 /// Native, whole-label edits for Keynote. Only printable ASCII labels with a
 /// single style run are exposed. Replacement preserves all encoded offsets.
 public struct KeynoteTextEditor: Sendable {
-    public init() {}
+    private let unicode: Bool
+    public init() { unicode = false }
+
+    /// Opt in to experimental variable-length Unicode labels with a single style run.
+    public init(experimentalUnicode: Bool) { unicode = experimentalUnicode }
 
     /// Collections follow presentation order and drawable order within each slide.
     public func textObjects(in data: Data) throws -> [KeynoteTextObject] {
@@ -24,6 +28,14 @@ public struct KeynoteTextEditor: Sendable {
         let package = try IWAEditingPackage(data)
         guard let target = try targets(in: package).first(where: { $0.object == object }) else {
             throw PicoDocsError.editCrossesBoundary(kind: .object)
+        }
+        if unicode {
+            guard target.object.text.utf8.elementsEqual(object.text.utf8) else {
+                throw PicoDocsError.editCrossesBoundary(kind: .object)
+            }
+            let stream = try package.stream(at: target.path)
+            let result = try LegacyText.rewrite(replacement, range: target.range, in: stream)
+            return try package.replacingStreams([target.path: result])
         }
         guard replacement.utf8.count == target.range.count,
               replacement.utf8.allSatisfy({ (32...126).contains($0) }) else {
@@ -101,19 +113,19 @@ public struct KeynoteTextEditor: Sendable {
         let unsupported = PicoDocsError.documentTypeNotSupported
         let byID = Dictionary(objects.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
         guard let root = byID[1], root.type == 1,
-              let pointer = single(2, in: try IWAEditWire.fields(in: bytes, range: root.payload)),
-              let id = try reference(pointer, in: bytes), root.references.contains(id),
+              let pointer = Self.single(2, in: try IWAEditWire.fields(in: bytes, range: root.payload)),
+              let id = try Self.reference(pointer, in: bytes), root.references.contains(id),
               let presentation = byID[id], presentation.type == 2,
-              let tree = single(3, in: try IWAEditWire.fields(in: bytes, range: presentation.payload)),
+              let tree = Self.single(3, in: try IWAEditWire.fields(in: bytes, range: presentation.payload)),
               tree.wireType == 2 else { throw unsupported }
         let presentationReferences = Set(presentation.references)
         var deck = Deck(graphIDs: [1, id], slideIDs: [])
         for field in try IWAEditWire.fields(in: bytes, range: tree.value) {
-            guard field.number == 2, let nodeID = try reference(field, in: bytes),
+            guard field.number == 2, let nodeID = try Self.reference(field, in: bytes),
                   presentationReferences.contains(nodeID), deck.graphIDs.insert(nodeID).inserted,
                   let node = byID[nodeID], node.type == 4,
-                  let pointer = single(2, in: try IWAEditWire.fields(in: bytes, range: node.payload)),
-                  let slideID = try reference(pointer, in: bytes), node.references.contains(slideID),
+                  let pointer = Self.single(2, in: try IWAEditWire.fields(in: bytes, range: node.payload)),
+                  let slideID = try Self.reference(pointer, in: bytes), node.references.contains(slideID),
                   deck.graphIDs.insert(slideID).inserted else { throw unsupported }
             deck.slideIDs.append(slideID)
         }
@@ -129,17 +141,17 @@ public struct KeynoteTextEditor: Sendable {
         var targets: [Target] = []
         for field in fields where field.number == 7 {
             try Task.checkCancellation()
-            guard let drawableID = try reference(field, in: bytes), seen.insert(drawableID).inserted,
+            guard let drawableID = try Self.reference(field, in: bytes), seen.insert(drawableID).inserted,
                   let drawable = byID[drawableID], drawable.type == 7 || drawable.type == 2011 else { continue }
             var shape = try IWAEditWire.fields(in: bytes, range: drawable.payload)
             if drawable.type == 7 {
-                guard let base = single(1, in: shape), base.wireType == 2 else { continue }
+                guard let base = Self.single(1, in: shape), base.wireType == 2 else { continue }
                 shape = try IWAEditWire.fields(in: bytes, range: base.value)
             }
-            guard let first = single(2, in: shape), let second = single(4, in: shape),
-                  let storageID = try reference(first, in: bytes), try reference(second, in: bytes) == storageID,
+            guard let first = Self.single(2, in: shape), let second = Self.single(4, in: shape),
+                  let storageID = try Self.reference(first, in: bytes), try Self.reference(second, in: bytes) == storageID,
                   let storage = byID[storageID], storage.type == 2001,
-                  let range = try simpleText(in: bytes, payload: storage.payload) else { continue }
+                  let range = try Self.simpleText(in: bytes, payload: storage.payload, unicode: unicode) else { continue }
             let text = String(decoding: bytes[range], as: UTF8.self)
             targets.append(Target(object: KeynoteTextObject(slideID: slide.identifier, drawableID: drawableID,
                                                            storageID: storageID, text: text), path: path, range: range))
@@ -147,7 +159,7 @@ public struct KeynoteTextEditor: Sendable {
         return targets
     }
 
-    private func single(_ number: Int, in fields: [IWAEditWire.Field]) -> IWAEditWire.Field? {
+    private static func single(_ number: Int, in fields: [IWAEditWire.Field]) -> IWAEditWire.Field? {
         var found: IWAEditWire.Field?
         for field in fields where field.number == number {
             if found != nil { return nil }
@@ -156,7 +168,7 @@ public struct KeynoteTextEditor: Sendable {
         return found
     }
 
-    private func reference(_ field: IWAEditWire.Field, in bytes: [UInt8]) throws -> UInt64? {
+    private static func reference(_ field: IWAEditWire.Field, in bytes: [UInt8]) throws -> UInt64? {
         guard field.wireType == 2 else { return nil }
         let fields = try IWAEditWire.fields(in: bytes, range: field.value)
         guard fields.count == 1, let id = fields.first, id.number == 1, let value = id.scalar, value != 0 else { return nil }
@@ -165,7 +177,7 @@ public struct KeynoteTextEditor: Sendable {
 
     /// Admit only the simple storage layout verified in the real Keynote fixture.
     /// A run starting inside the label, an attachment or unknown metadata hides the label.
-    private func simpleText(in bytes: [UInt8], payload: Range<Int>) throws -> Range<Int>? {
+    static func simpleText(in bytes: [UInt8], payload: Range<Int>, unicode: Bool) throws -> Range<Int>? {
         let fields = try IWAEditWire.fields(in: bytes, range: payload)
         var seen = Set<Int>()
         var text: Range<Int>?
@@ -178,7 +190,8 @@ public struct KeynoteTextEditor: Sendable {
                 guard try reference(field, in: bytes) != nil else { return nil }
             case 3:
                 guard field.wireType == 2, !field.value.isEmpty,
-                      bytes[field.value].allSatisfy({ (32...126).contains($0) }) else { return nil }
+                      let string = String(bytes: bytes[field.value], encoding: .utf8),
+                      unicode ? LegacyText.supported(string) : bytes[field.value].allSatisfy({ (32...126).contains($0) }) else { return nil }
                 text = field.value
             case 5, 6, 7, 14, 19, 24, 28:
                 guard field.wireType == 2 else { return nil }

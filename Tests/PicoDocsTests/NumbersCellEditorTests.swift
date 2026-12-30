@@ -298,3 +298,38 @@ struct NumbersCellEditorTests {
         bytes.enumerated().reduce(0) { $0 | (UInt64($1.element) << (8 * $1.offset)) }
     }
 }
+
+extension NumbersCellEditorTests {
+    @Test(arguments: [UInt8(5), UInt8(6)])
+    func experimentalScalars(_ kind: UInt8) throws {
+        let source = try Self.fixture()
+        let editor = NumbersCellEditor()
+        let forecast = try #require(try editor.tables(in: source).first { $0.name == "Forecast" })
+        let address = Self.address(forecast, column: 2)
+        let package = try IWAEditingPackage(source)
+        var bytes = try package.stream(at: Self.forecastTile)
+        let tile = try #require(try IWAEditWire.objects(in: bytes).first { $0.type == 6002 })
+        let fields = try IWAEditWire.fields(in: bytes, range: tile.payload)
+        let rows = try fields.filter { $0.number == 5 }.map { try IWAEditWire.fields(in: bytes, range: $0.value) }
+        let row = try #require(rows.first { $0.contains { $0.number == 1 && $0.scalar == 1 } })
+        let buffer = try #require(row.first { $0.number == 6 })
+        let offsets = try #require(row.first { $0.number == 7 })
+        // Synthetic v5 literal occupying the final 20 bytes of the B2 slot.
+        let offset = offsets.value.lowerBound + 4
+        let end = Int(bytes[offset]) + (Int(bytes[offset + 1]) << 8)
+        try #require(end >= 20 && end <= buffer.value.count)
+        let start = buffer.value.lowerBound + end - 20
+        bytes[offset - 2] = UInt8(truncatingIfNeeded: end - 20)
+        bytes[offset - 1] = UInt8((end - 20) >> 8)
+        bytes.replaceSubrange(start..<start + 20, with: [UInt8](repeating: 0, count: 20))
+        bytes[start] = 5
+        bytes[start + 1] = kind
+        bytes[start + 8] = kind == 5 ? 4 : 2
+        let fixture = try package.replacingStreams([Self.forecastTile: bytes])
+        let old: NumbersCellEditor.Scalar = kind == 5 ? .date(Date(timeIntervalSinceReferenceDate: 0)) : .boolean(false)
+        let new: NumbersCellEditor.Scalar = kind == 5 ? .date(Date(timeIntervalSinceReferenceDate: 86400)) : .boolean(true)
+        let edited = try editor.replacingScalar(at: address, expected: old, with: new, in: fixture)
+        let reverted = try editor.replacingScalar(at: address, expected: new, with: old, in: edited)
+        #expect(try IWAEditingPackage(reverted).stream(at: Self.forecastTile) == bytes)
+    }
+}
