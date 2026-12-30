@@ -5,7 +5,8 @@ extension Authoring {
     case heading(String, level: Int = 1)
     case paragraph(String)
     case code(String)
-    case list([String], ordered: Bool = false)
+    /// Explicit markers retain non-one starts and restarts from Markdown.
+    case list([String], ordered: Bool = false, numbers: [Int]? = nil)
     case table([[String]])
     case image(String)
     case pageBreak, sectionBreak
@@ -35,7 +36,9 @@ extension Authoring {
           case .code(let text): return .code(text)
           case .table(let rows): return .table(rows)
           case .list(let list):
-            return .list(list.texts, ordered: list.ordered)
+            let lines = list.paragraphs()
+            let markers = lines.enumerated().map { $0.element.number ?? $0.offset + 1 }
+            return .list(lines.map(\.text), ordered: list.ordered, numbers: list.ordered ? markers : nil)
           case .blockquote(let lines): return .paragraph(lines.joined(separator: "\n"))
           case .rule: return .pageBreak
           }
@@ -77,7 +80,12 @@ extension Authoring {
             guard row.count == first.count else { throw Failure.invalid("Ragged table") }
             try row.forEach(admit)
           }
-        case .list(let lines, _):
+        case .list(let lines, let ordered, let numbers):
+          if let numbers {
+            guard ordered, numbers.count == lines.count,
+              numbers.allSatisfy({ (0...999_999_999).contains($0) })
+            else { throw Failure.invalid("Supply one nonnegative, at most nine-digit number per ordered item") }
+          }
           guard !lines.isEmpty else { throw Failure.invalid("Empty list") }
           try lines.forEach(admit)
         default: break
@@ -98,12 +106,12 @@ extension Authoring {
       case .heading(let value, let level): return .heading(level, value)
       case .paragraph(let value): return .paragraph(value)
       case .code(let value): return .code(value)
-      case .list(let lines, let ordered):
+      case .list(let lines, let ordered, let numbers):
         return .list(
           .init(
             ordered: ordered,
             items: lines.enumerated().map {
-              .init(number: ordered ? $0.offset + 1 : nil, text: $0.element)
+              .init(number: ordered ? (numbers?[$0.offset] ?? $0.offset + 1) : nil, text: $0.element)
             }))
       case .table(let rows): return .table(rows)
       case .image(let key):

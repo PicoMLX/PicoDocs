@@ -22,6 +22,23 @@ struct AuthoringReviewTests {
         #expect(try parts.xml("xl/worksheets/sheet1.xml").all("t").map(\.text) == labels + labels)
     }
 
+    @Test func listNumbersSurviveMarkdownAndJSON() async throws {
+        let text = "5. Review\n6. Approve\n2. Restart\n3. Confirm"
+        let model = try A.Document(markdown: text)
+        let document = try JSONDecoder().decode(A.Document.self, from: JSONEncoder().encode(model))
+        let data = try A.docx(document)
+        let numbering = try AuthoringTests.part(data, "word/numbering.xml")
+        #expect(numbering.contains(#"<w:startOverride w:val="5"/>"#))
+        #expect(numbering.contains(#"<w:startOverride w:val="2"/>"#))
+        let result = try await PicoDocsEngine.convert(data: data, filename: "List.docx")
+        for item in text.split(separator: "\n") {
+            #expect(result.markdown().contains(item))
+        }
+        #expect(throws: A.Failure.self) {
+            try A.docx(.init([.list(["Missing"], ordered: true, numbers: [])]))
+        }
+    }
+
     @Test func largeWordAppend() throws {
         let source = try A.docx(.init([.paragraph("start")]))
         var parts = try AuthoringParts(source)
