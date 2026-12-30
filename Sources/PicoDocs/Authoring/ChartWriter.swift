@@ -49,8 +49,13 @@ struct ChartWriter {
     </xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>
     """#
   }
+  // XML normalizes literal CR to LF, unlike a character reference.
+  static func escape(_ value: String) -> String {
+    OOXMLPackageWriter.escape(value).replacingOccurrences(of: "\r", with: "&#13;")
+  }
+
   func xml(embedded: Bool = false) -> String {
-    let escape = OOXMLPackageWriter.escape
+    let escape = Self.escape
     func points(_ column: Int, _ kind: String) -> String {
       let letter = XLSXExporter.columnName(column)
       let reference =
