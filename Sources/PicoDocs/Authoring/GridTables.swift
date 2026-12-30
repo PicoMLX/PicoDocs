@@ -136,6 +136,7 @@ extension GridShift {
       let xml = try parts.xml(path)
       let tags: Set<String> = [
         "table", "autoFilter", "tableColumns", "tableColumn", "tableStyleInfo",
+        "calculatedColumnFormula",
       ]
       guard
         xml.elements.allSatisfy({

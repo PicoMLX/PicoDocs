@@ -26,7 +26,7 @@ extension Authoring {
     var result: [Capability] = [
       .init(.docx, create: ["document", "markdown", "officeTemplate"], edit: ["office", "replace", "append", "paragraph", "insertAfter", "removeParagraph", "cell", "insertRow", "removeRow", "picture", "replacePicture", "removePicture"],
         inspect: ["paragraph", "tableCell", "picture"]),
-      .init(.xlsx, create: ["workbook", "markdown", "officeTemplate"], edit: ["office", "literalCell", "literalGrid", "formulaGrid", "tableGrid", "chartGrid", "sharedStringsGrid", "formulas"],
+      .init(.xlsx, create: ["workbook", "markdown", "officeTemplate"], edit: ["office", "literalCell", "literalGrid", "formulaGrid", "tableGrid", "chartGrid", "sharedStringsGrid", "structuredReferences", "formulas"],
         inspect: ["number", "formula", "worksheetText"]),
       .init(.potx, create: ["presentation", "markdown"]),
       .init(

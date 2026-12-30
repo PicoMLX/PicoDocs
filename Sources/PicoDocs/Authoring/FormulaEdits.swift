@@ -97,6 +97,8 @@ private struct FormulaDocument {
   private var locations: [Location] = []
   private var charts: [String] = []
   private var hasTables = false
+  private var references = TableReferences()
+  private var usesStructured = false
   // The literal editor cannot synchronize chart labels, table headers or dependent caches.
   var permitsText: Bool {
     !hasTables && charts.isEmpty
@@ -184,10 +186,11 @@ private struct FormulaDocument {
         if type.hasSuffix("spreadsheetml.table+xml") { hasTables = true }
         if type.hasSuffix("drawingml.chart+xml") {
           charts.append(path)
-        } else if try parts.xml(path).elements.contains(where: {
-          ["calculatedColumnFormula", "totalsRowFormula"].contains($0.name)
-        }) {
-          throw Self.unsupported
+        } else {
+          for e in try parts.xml(path).elements {
+            if e.name == "totalsRowFormula" { throw Self.unsupported }
+            if e.name == "calculatedColumnFormula" { usesStructured = true }
+          }
         }
       }
     }
@@ -209,6 +212,13 @@ private struct FormulaDocument {
         source, s, sheet.name, &budget, &locations, shared: charts.isEmpty ? nil : shared)
       book.sheets.append(.init(sheet.name, rows: rows))
     }
+    usesStructured =
+      usesStructured
+      || locations.contains {
+        if case .formula(let source) = $0.target.content { return source.contains("[") }
+        return false
+      }
+    if usesStructured { self.references = try TableReferences(parts, package: package) }
   }
 
   // Parse source addresses once, in physical order. Reserve the rectangular
@@ -358,7 +368,9 @@ private struct FormulaDocument {
       guard case .formula(let source) = item.target.content else { continue }
       try Task.checkCancellation()
       let a = item.address
-      var parser = try LocalFormula(source, at: a, names: names, calculating: false) { _, _ in nil }
+      var parser = try LocalFormula(
+        source, at: a, names: names, calculating: false, tables: references
+      ) { _, _ in nil }
       book.sheets[a.sheet].rows[a.row][a.column] = .calculated(try parser.translated(shift))
     }
     return try apply([], shift: shift)
@@ -388,7 +400,15 @@ private struct FormulaDocument {
     guard pending.isEmpty else {
       throw Failure.invalid("Select an existing numeric or formula cell")
     }
-    let snapshot = try book.resolvingStoredFormulas()
+    if !usesStructured
+      && changes.contains(where: {
+        if case .formula(let source) = $0.value { return source.contains("[") }
+        return false
+      })
+    {
+      references = try TableReferences(parts, package: package)
+    }
+    let snapshot = try book.resolvingStoredFormulas(tables: references)
     var edits: [[Splice]] = Array(repeating: [], count: book.sheets.count)
     for item in locations {
       let a = item.address

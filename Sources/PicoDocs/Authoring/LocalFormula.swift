@@ -26,6 +26,8 @@ struct LocalFormula {
   private let bytes: [UInt8]
   private let names: [String: Int]
   private let origin: Address
+  private let tables: TableReferences
+  private let tableOnly: Bool
   private let lookup: Lookup
   private var calculating: Bool
   private var i = 0
@@ -46,7 +48,7 @@ struct LocalFormula {
 
   init(
     _ source: String, at origin: Address, names: [String: Int], calculating: Bool,
-    lookup: @escaping Lookup
+    tables: TableReferences = .init(), tableOnly: Bool = false, lookup: @escaping Lookup
   ) throws {
     try Authoring.checkText(source, limit: 2048)
     self.bytes = Array(source.utf8)
@@ -54,6 +56,8 @@ struct LocalFormula {
     self.origin = origin
     self.calculating = calculating
     self.lookup = lookup
+    self.tables = tables
+    self.tableOnly = tableOnly
   }
 
   private var invalid: Failure {
@@ -132,7 +136,13 @@ struct LocalFormula {
         guard take(41) else { throw invalid }
       } else {
         i = start
-        let address = try reference()
+        let address: Address
+        if let (first, last) = try structured() {
+          guard last == nil else { throw invalid }
+          address = first
+        } else {
+          address = try reference()
+        }
         value = try lookup(address, !calculating) ?? 0
       }
     }
@@ -140,7 +150,41 @@ struct LocalFormula {
     return try checked(negative ? -value : value)
   }
 
+  /// Accept column data and current-row references. Keep bracket contents
+  /// opaque to A1 translation, including fields that look like coordinates.
+  private mutating func structured() throws -> (Address, Address?)? {
+    let start = i
+    while (65...90).contains(next) || (97...122).contains(next) || (48...57).contains(next)
+      || next == 95 || next == 46 || next >= 128
+    { i += 1 }
+    let name = String(decoding: bytes[start..<i], as: UTF8.self)
+    guard take(91) else {
+      i = start
+      return nil
+    }
+    var row = take(64)
+    let nested = take(91)
+    if nested && !row {
+      let specifier = i
+      while i < bytes.count && next != 93 { i += 1 }
+      let selector = String(decoding: bytes[specifier..<i], as: UTF8.self).lowercased()
+      guard selector == "#this row" || selector == "#data", take(93), take(44), take(91) else {
+        throw invalid
+      }
+      row = selector == "#this row"
+    }
+    let field = i
+    while i < bytes.count && next != 93 {
+      guard ![35, 39, 64, 91].contains(next) else { throw invalid }
+      i += 1
+    }
+    let label = String(decoding: bytes[field..<i], as: UTF8.self)
+    guard !label.isEmpty, take(93), !nested || take(93) else { throw invalid }
+    return try tables.resolve(name, field: label, row: row, at: origin)
+  }
+
   private mutating func reference() throws -> Address {
+    guard !tableOnly else { throw invalid }
     var sheet = origin.sheet
     if take(39) {
       var name: [UInt8] = []
@@ -268,14 +312,16 @@ struct LocalFormula {
       guard arguments <= 255 else { throw invalid }
       let start = i
       let mark = replacements.count
-      if let first = try? reference(), next == 58 || next == 44 || next == 41 {
-        let last = take(58) ? try coordinate(sheet: first.sheet) : first
+      let named = try structured()
+      let candidate = named?.0 ?? (try? reference())
+      if let first = candidate, (named == nil && next == 58) || next == 44 || next == 41 {
+        let last = take(58) ? try coordinate(sheet: first.sheet) : (named?.1 ?? first)
         let columns = min(first.column, last.column)...max(first.column, last.column)
         let rows = min(first.row, last.row)...max(first.row, last.row)
         guard rows.count * columns.count <= 100_000 else {
           throw Failure.limit("Formula range exceeds 100,000 cells")
         }
-        if shift != nil { continue }
+        if shift != nil || tableOnly { continue }
         for r in rows {
           for c in columns { add(try lookup(.init(sheet: first.sheet, row: r, column: c), true)) }
         }

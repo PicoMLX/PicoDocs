@@ -322,7 +322,7 @@ properties or guarantee compatibility with another app or version.
 
 Use the same one-based `grid` edit on an existing XLSX. The `tableGrid` capability covers rectangular worksheet tables with one row of text headers, ordinary data rows and an optional unfiltered autoFilter. Edits inside a table resize the table and filter together. Appending at the sheet boundary extends a table touching that edge. A new first column is included when the table spans the full width. Inserting above a table moves it down. Keep the frozen header in place.
 
-Supply a distinct, nonblank text header for each table crossed by a new column. Existing column IDs, styles and unaffected parts are retained. New rows take plain literals and inherit matching cell styles and custom height from the next table row, or the preceding row when appending. A table must retain its header, one column and one data row. Totals, active filters, sort states, structured formulas and calculated table columns require a different editor. A1 formulas follow the normal grid rules.
+Supply a distinct, nonblank text header for each table crossed by a new column. Existing column IDs, styles and unaffected parts are retained. New rows take plain literals and inherit matching cell styles and custom height from the next table row, or the preceding row when appending. A table must retain its header, one column and one data row. Totals, active filters and sort states require a different editor. See the structured formula subset below. A1 formulas follow the normal grid rules.
 
 ### Structural edits with Excel charts
 
@@ -337,3 +337,11 @@ The authoring example generates `Costs-Revised.xlsx` from `Costs.xlsx`. It adds 
 The `sharedStringsGrid` capability accepts shared string cells alongside inline strings. Grid edits preserve shared indices and rich runs. Header checks and chart caches use the decoded display text. New literals use inline storage. Deleting a reference updates the optional workbook-wide reference count, leaving existing string items in place. This is not a redaction tool. Unused strings can remain in the file.
 
 The shared string part must be local and reachable through the workbook. Invalid indices fail the transaction. Existing XML size and node limits apply.
+
+### Structured Excel formulas
+
+`structuredReferences` lets numeric formulas refer to a table field by name. For example, create a sheet with `table: true` and columns Qty, Unit price and Amount. Use `.calculated("[@Qty]*[@[Unit price]]")` in Amount and `.calculated("SUM(Table1[Amount])")` on a summary sheet. The exporter uses Table1 for a table on the first sheet, Table2 on the second and so on. Existing tables retain their own names.
+
+The evaluator supports current-row fields (including `Sales[[#This Row],[Qty]]`) and one data column as an aggregate argument (including `Sales[[#Data],[Qty]]`). Moving columns keeps these names intact and translates A1 references separately. Deleting a field still in use fails. A calculated-column template must use the supported grammar without A1 references. Row insertions take explicit values. Use a formula edit to set a new cell's expression.
+
+Totals, header selectors, special-character escapes, multi-column selectors, array formulas and external workbooks are unsupported.
