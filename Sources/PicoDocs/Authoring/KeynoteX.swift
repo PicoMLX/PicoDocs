@@ -26,6 +26,7 @@ extension Authoring {
 
   public enum KeynoteEdit: Codable, Sendable {
     case replace(slide: Int, find: String, with: String)
+    case cell(slide: Int, table: Int, row: Int, column: Int, expected: String, value: String)
     case notes(slide: Int, text: String)
     case remove(slide: Int)
     case move(slide: Int, to: Int)
@@ -65,6 +66,42 @@ extension Authoring {
       let output = try KeynoteX.replace(contents, find, value, 0, &matches)
       guard matches == 1 else { throw Failure.stale("Quote a unique text or run on the slide") }
       slides[i]["contents"] = output
+    case .cell(let n, let ordinal, let row, let column, let expected, let value):
+      try checkText(value)
+      let i = try index(n)
+      guard var contents = slides[i]["contents"] as? [KeynoteX.Object] else {
+        throw Failure.unsupported("Missing Keynote slide contents")
+      }
+      let tables = contents.indices.filter {
+        (contents[$0]["object"] as? KeynoteX.Object)?["table"] != nil
+      }
+      guard ordinal > 0, ordinal <= tables.count, row > 0, column > 0 else {
+        throw Failure.invalid("Choose a one-based table, row and column")
+      }
+      let item = tables[ordinal - 1]
+      guard var object = contents[item]["object"] as? KeynoteX.Object,
+        var table = object["table"] as? KeynoteX.Object,
+        table["merges"] == nil, var rows = table["content"] as? [KeynoteX.Object],
+        rows.count == table["number_of_rows"] as? Int, row <= rows.count,
+        rows.allSatisfy({ $0["row_index"] == nil }),
+        var cells = rows[row - 1]["cells"] as? [KeynoteX.Object],
+        cells.count == table["number_of_columns"] as? Int, column <= cells.count,
+        cells.allSatisfy({ $0["column_index"] == nil })
+      else {
+        throw Failure.unsupported("Choose an existing cell in a dense unmerged Keynote table")
+      }
+      let cell = cells[column - 1]
+      guard cell["formula"] == nil, cell["unformatted_value"] == nil,
+        let current = cell["value"] as? String, current.utf8.elementsEqual(expected.utf8)
+      else {
+        throw Failure.stale("Check the original literal Keynote cell text")
+      }
+      cells[column - 1]["value"] = value
+      rows[row - 1]["cells"] = cells
+      table["content"] = rows
+      object["table"] = table
+      contents[item]["object"] = object
+      slides[i]["contents"] = contents
     case .notes(let n, let value):
       try checkText(value)
       slides[try index(n)]["note"] = KeynoteX.model("text", ["string": value])
@@ -110,7 +147,13 @@ private struct KeynoteX {
   static func model(_ type: String, _ fields: Object) -> Object {
     var value = fields
     value["type_identifier"] = prefix + type
-    value["version"] = ["canvas-object", "color.rgba"].contains(type) ? "1.1" : "1.0"
+    // Canvas objects introduced charts in 1.2. Older versions drop the chart
+    // discriminator during decoding, leaving an empty union.
+    switch type {
+    case "canvas-object" where fields["chart"] != nil: value["version"] = "1.2"
+    case "canvas-object", "color.rgba": value["version"] = "1.1"
+    default: value["version"] = "1.0"
+    }
     return value
   }
   static func size(_ w: Double, _ h: Double) -> Object { model("size", ["width": w, "height": h]) }
@@ -179,15 +222,70 @@ private struct KeynoteX {
       case .table(let f, let rows, let size):
         let w = f.width / Double(rows[0].count)
         let h = f.height / Double(rows.count)
-        for (r, row) in rows.enumerated() {
-          for (c, value) in row.enumerated() {
-            box(
-              .init(f.x + w * Double(c), f.y + h * Double(r), w, h),
-              r == 0 ? t.ink : r % 2 == 1 ? t.tint : t.paper, value, t.body, size,
-              r == 0 ? t.paper : t.ink, r == 0 || c == 0)
+        let content: [Object] = rows.enumerated().map { r, row in
+          let cells: [Object] = row.enumerated().map { c, value in
+            let fill = r == 0 ? t.ink : r % 2 == 1 ? t.tint : t.paper
+            let style = Self.model(
+              "table.cell-properties",
+              [
+                "fill": Self.fill(fill), "text_wrap": true, "vertical_alignment": "center",
+              ])
+            let text = Self.model(
+              "character-properties",
+              [
+                "font_name": t.body, "font_size": size, "bold": r == 0 || c == 0,
+                "character_fill": Self.fill(r == 0 ? t.paper : t.ink),
+              ])
+            return Self.model(
+              "table.cell",
+              [
+                "value": value, "cell_properties": style,
+                "text_properties": Self.model(
+                  "paragraph-properties", ["character_properties": text]),
+              ])
           }
+          return Self.model("table.row", ["row_height": h, "cells": cells])
         }
-      case .chart: throw Authoring.Failure.unsupported("Use PPTX for native charts")
+        add(
+          "table",
+          [
+            "geometry": Self.geometry(f), "number_of_columns": rows[0].count,
+            "number_of_rows": rows.count, "number_of_header_rows": 1, "number_of_header_columns": 0,
+            "default_row_height": h, "default_column_width": w, "content": content,
+          ])
+      case .chart(let frame, let plot):
+        let rows = plot.sheet.rows.dropFirst()
+        let labels = rows.compactMap { $0[plot.chart.labels - 1].label }
+        let values = rows.compactMap { $0[plot.chart.values - 1].numeric }
+        let points: [Object] = values.map { value in
+          Self.model(
+            "chart-data.chart-data-row",
+            [
+              "values": [
+                Self.model("chart-data.chart-data-value", ["number": value])
+              ]
+            ])
+        }
+        let data = Self.model(
+          "chart-data",
+          [
+            "chart_data_source": "chart_data_grid",
+            "plot_direction": "columns_as_series", "column_labels": [plot.chart.title],
+            "row_labels": labels, "rows": points,
+          ])
+        let title = Self.model(
+          "label", ["is_visible": true, "text": Self.model("text", ["string": plot.chart.title])])
+        let series = Self.model("chart-series", ["series_index": 0, "fill": Self.fill(t.ink)])
+        add(
+          "chart",
+          [
+            "column": Self.model(
+              "column-chart",
+              [
+                "geometry": Self.geometry(frame),
+                "data": data, "title": title, "show_legend": false, "series": [series],
+              ])
+          ])
       }
     }
     var fields: Object = [

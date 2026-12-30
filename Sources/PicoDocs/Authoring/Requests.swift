@@ -26,7 +26,11 @@ extension Authoring {
           "replace", "move", "duplicate", "remove", "append", "picture", "replacePicture", "cell",
           "notes",
         ]),
-      .init(.keyx, experimental: ["presentation", "replace", "move", "remove", "append", "notes"]),
+      .init(
+        .keyx,
+        experimental: [
+          "presentation", "table", "chart", "cell", "replace", "move", "remove", "append", "notes",
+        ]),
       .init(
         .pages, edit: ["equalLengthASCII"],
         experimental: ["nativeTemplate", "replacePhrase", "simpleBody"]),
