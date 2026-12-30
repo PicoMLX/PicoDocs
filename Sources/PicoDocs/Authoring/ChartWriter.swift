@@ -26,7 +26,7 @@ struct ChartWriter {
       // Category text is copied into every series cache. Reserve headroom
       // below the chart XML part limit for point markup and numeric caches.
       let bytes = sheet.rows.dropFirst().reduce(0) {
-        $0 + OOXMLPackageWriter.escape($1[chart.labels - 1].label ?? "").utf8.count
+        $0 + Self.escape($1[chart.labels - 1].label ?? "").utf8.count
       }
       guard bytes * columns.count <= 12 << 20 else {
         throw Authoring.Failure.limit("Reduce the repeated chart labels to 12 MiB")

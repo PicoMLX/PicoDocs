@@ -11,6 +11,24 @@ struct MultiSeriesGridTests {
     [.text("Paris"), .number(1), .number(2)],
     [.text("北京"), .number(4), .number(8)],
   ]
+  @Test func countEscapedCategoryBytesAcrossSeries() throws {
+    let chart = A.Chart("Trend", additionalValues: [3, 4, 5, 6, 7])
+    let header = (1...7).map { A.Cell.text("Column \($0)") }
+    let row =
+      [A.Cell.text(String(repeating: "\r", count: 1024))]
+      + Array(repeating: A.Cell.number(1), count: 6)
+    // Six copies of each escaped label cost 30,720 bytes. 410 rows exceed 12 MiB.
+    var sheet = A.Sheet("Data", rows: [header] + Array(repeating: row, count: 409))
+    _ = try ChartWriter(sheet, chart: chart, theme: .grove)
+    // The 1,000-row case would also exceed the reader's 16 MiB XML limit.
+    for count in [410, 1000] {
+      sheet.rows = [header] + Array(repeating: row, count: count)
+      #expect(throws: A.Failure.limit("Reduce the repeated chart labels to 12 MiB")) {
+        try ChartWriter(sheet, chart: chart, theme: .grove)
+      }
+    }
+  }
+
   @Test func createAndEdit() throws {
     let chart = A.Chart("Revenue", values: 2, additionalValues: [3])
     let sheet = A.Sheet("Sales", rows: data, table: true, chart: chart)
