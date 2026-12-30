@@ -286,6 +286,8 @@ Use unprotected transitional worksheets with explicit row and cell addresses and
 
 ## Reusing corporate Office files
 
+Use `OfficeTemplate.render(from:values:assets:)` with a caller-supplied package. The `create` list in capability discovery covers inputs to `Authoring.Request` only.
+
 Keep a trusted, blank DOCX, PPTX or XLSX and save a Codable field map alongside it. Choose the locations once from inspectOffice. Each invocation takes fresh values and returns a separate package. The original document needs no special placeholder syntax.
 
 ```swift
