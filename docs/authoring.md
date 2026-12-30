@@ -298,3 +298,24 @@ let proposal = try template.render(from: original, values: ["customer": .text("N
 ```
 
 Use a name at several distinct locations to repeat a value. The map binds whole editable targets, including single slide runs, Word pictures, simple worksheet text and numeric inputs. Expected text or values protect against stale edits. Numeric changes recalculate together. Use up to 32 locations, 16 MiB input and 64 MiB cumulative input to individual replacements. Editing retains hidden content, external references and metadata. Start from an approved template suitable for the intended recipient. This API does not sanitize documents or guarantee that longer text fits a pre-existing box.
+
+## Reviewing Office exports on macOS
+
+Generate the samples above. Open each Office file in the app under test,
+record the version and any repair or missing-font warnings, then export a
+PDF with one page per slide. Keep the app exports separate from the
+PicoDocs PDFs. In the repository root run these developer-only checks.
+
+\`\`\`sh
+swift Extras/ReviewOfficeExport.swift Keynote.pdf keynote.png Decision.json
+swift Extras/ReviewOfficeExport.swift PowerPoint.pdf powerpoint.png Decision.json
+swift Extras/ReviewOfficeExport.swift Pages.pdf pages.png
+swift Extras/ReviewOfficeExport.swift Numbers.pdf numbers.png
+\`\`\`
+
+The script refuses to overwrite a proof. It checks searchable text on each
+page and, for slides, title order, page count and widescreen proportions.
+Inspect the PNG sheets for crop, overlap and line breaks. Check that native
+objects still edit in the source app, including the chart and its values,
+speaker notes and the workbook formulas. A PDF proof cannot verify those
+properties or guarantee compatibility with another app or version.

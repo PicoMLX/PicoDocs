@@ -1,4 +1,5 @@
 #if os(macOS)
+  import PDFKit
   import CoreGraphics
   import ImageIO
   import Foundation
@@ -179,7 +180,7 @@
           "Choose the standard bean-to-cup machine", layout: .textImage,
           body:
             "A $1,750 purchase cuts three-year costs by $3,740 versus pods.\n\nThe extra investment pays back in just over nine months.",
-          image: .init("machine", fit: .cover),
+          image: .init("machine", fit: .contain),
           notes: "Confirm the service terms and daily cleaning owner."),
         .init(
           "Pods or whole beans?", layout: .comparison,
@@ -252,6 +253,20 @@
           .text(
             format: type, change: .cell(row: 5, column: 1, expected: "Total", value: "Total (USD)")),
           to: original)
+      }
+      let pdfBytes = try #require(files["Decision.pdf"])
+      let pdf = try #require(PDFDocument(data: pdfBytes))
+      let runs = try PowerPointTextEditor().textRuns(in: try #require(files["Decision.pptx"]))
+      try #require(pdf.pageCount == slides.count)
+      for (index, slide) in slides.enumerated() {
+        let page = try #require(pdf.page(at: index))
+        let size = page.bounds(for: .cropBox).size
+        #expect(abs(size.width / size.height - 16.0 / 9) < 0.01)
+        let text = try #require(page.string)
+        let title = slide.title.filter { !$0.isWhitespace }
+        #expect(text.filter { !$0.isWhitespace }.contains(title))
+        let editable = runs.filter { $0.slideNumber == index + 1 }.map(\.text).joined()
+        #expect(editable.filter { !$0.isWhitespace }.contains(title))
       }
       let payload = try JSONEncoder().encode(A.Request(.pptx, .presentation(deck)))
       files["Decision.json"] = try A.create(
