@@ -230,9 +230,9 @@ import Foundation
           try paragraph(value, level == 1 ? 27 : 17, heading: true)
         case .paragraph(let value): try paragraph(value)
         case .code(let code): try paragraph(code, 11, literal: true)
-        case .list(let lines, let ordered):
+        case .list(let lines, let ordered, let numbers):
           for (i, line) in lines.enumerated() {
-            try paragraph((ordered ? "\(i+1). " : "•  ") + line, indent: 12)
+            try paragraph((ordered ? "\(numbers?[i] ?? i + 1). " : "•  ") + line, indent: 12)
           }
         case .pageBreak, .sectionBreak: try next()
         case .image(let key):
