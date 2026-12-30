@@ -227,6 +227,37 @@
           .note(
             page: 1, text: "Confirm service coverage and obtain a written quote before ordering.")),
         to: original)
+      let brief = """
+        # Office coffee service
+
+        Approve a two-week trial of a **standard bean-to-cup machine** before spending up to $1,750.
+        At 24 cups per workday, the estimated three-year cost is $8,020, saving $3,740 over pods.
+
+        ## Conditions for approval
+
+        - Confirm the worktop, water and electrical requirements.
+        - Track daily cleaning time, queues and interruptions.
+        - Obtain a written service quote before placing the order.
+
+        Illustrative USD estimates for 250 workdays per year.
+        """
+      for type in [A.Format.md, .txt, .rtf, .html, .xml] {
+        files["Brief." + type.rawValue] = try A.create(.init(type, .markdown(brief)))
+      }
+      let table = ([rows[0], Array(repeating: "---", count: 4)] + rows.dropFirst()).map {
+        "| " + $0.joined(separator: " | ") + " |"
+      }.joined(separator: "\n")
+      for type in [A.Format.csv, .tsv] {
+        let original = try A.create(.init(type, .markdown(table)))
+        files["Comparison." + type.rawValue] = try A.apply(
+          .text(
+            format: type, change: .cell(row: 5, column: 1, expected: "Total", value: "Total (USD)")),
+          to: original)
+      }
+      let payload = try JSONEncoder().encode(A.Request(.pptx, .presentation(deck)))
+      files["Decision.json"] = try A.create(
+        .init(.json, .source(String(decoding: payload, as: UTF8.self))))
+      for (name, asset) in assets { files[name + ".png"] = asset.data }
       if let path = ProcessInfo.processInfo.environment["PICODOCS_SAMPLE_DIRECTORY"] {
         for (name, bytes) in files {
           try bytes.write(
