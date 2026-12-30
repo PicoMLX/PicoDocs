@@ -150,6 +150,7 @@ private struct KeynoteX {
         "geometry": Self.geometry(rect), "text": Self.model("text", ["string": text]),
         "paragraph_properties": Self.model(
           "paragraph-properties", ["character_properties": character]),
+        "stroke": "empty",
         "layout_properties": Self.model("layout-properties", ["shrink_to_fit": true]),
       ]
       if let bg { fields["fill"] = Self.fill(bg) }
@@ -164,6 +165,7 @@ private struct KeynoteX {
         resources[name] = media.asset.data
         let ref = Self.model("resource.indirect-resource", ["filename": name])
         var fields: Object = ["resource": Self.model("resource", ["indirect": ref])]
+        if let alt = media.asset.alt { fields["description"] = alt }
         var bounds = p.frame
         if p.cropX > 0 || p.cropY > 0 {
           fields["mask"] = Self.model("image.mask", ["geometry": Self.geometry(bounds)])

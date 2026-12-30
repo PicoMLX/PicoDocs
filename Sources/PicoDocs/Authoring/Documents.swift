@@ -4,6 +4,7 @@ extension Authoring {
   public enum Block: Codable, Sendable {
     case heading(String, level: Int = 1)
     case paragraph(String)
+    case code(String)
     case list([String], ordered: Bool = false)
     case table([[String]])
     case image(String)
@@ -34,7 +35,7 @@ extension Authoring {
             let nodes = MarkdownInlineParser.parse(text)
             if nodes.count == 1, case .image(_, let source) = nodes[0] { return .image(source) }
             return .paragraph(text)
-          case .code(let text): return .paragraph(text)
+          case .code(let text): return .code(text)
           case .table(let rows): return .table(rows)
           case .list(let list):
             return .list(try PPTXExporter.bodyLines([block]).map(\.text), ordered: list.ordered)
@@ -68,7 +69,7 @@ extension Authoring {
         case .heading(let value, let level):
           guard (1...6).contains(level) else { throw Failure.invalid("Heading level must be 1–6") }
           try admit(value)
-        case .paragraph(let value): try admit(value)
+        case .paragraph(let value), .code(let value): try admit(value)
         case .image(let key):
           guard images[key] != nil else { throw Failure.invalid("Missing asset \(key.prefix(80))") }
         case .table(let rows):
@@ -99,6 +100,7 @@ extension Authoring {
       switch $0 {
       case .heading(let value, let level): return .heading(level, value)
       case .paragraph(let value): return .paragraph(value)
+      case .code(let value): return .code(value)
       case .list(let lines, let ordered):
         return .list(
           .init(
