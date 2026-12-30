@@ -1,14 +1,19 @@
 import Foundation
 import ZIPFoundation
 
+struct GridShift {
+  let sheet, index, delta: Int
+  let rows: Bool
+}
+
 extension XLSXCellEditor {
-  /// Change a dense rectangular grid in an existing literal workbook.
+  /// Change a dense rectangular grid in an existing workbook.
   /// Preserve original cell XML and styles. Reject reference-bearing features
   /// instead of guessing how Excel would translate their ranges.
   public func applying(_ edit: Authoring.GridEdit, sheet name: String, to data: Data) throws -> Data
   {
     let unsupported = Authoring.Failure.unsupported(
-      "Grid changes require a dense, unprotected literal workbook without formulas, drawings, shared strings, ranges or column metadata"
+      "Grid changes require a dense, unprotected workbook without drawings, shared strings, ranges or column metadata"
     )
     var parts = try AuthoringParts(data)
     let package = try SpreadsheetPackage(
@@ -58,12 +63,14 @@ extension XLSXCellEditor {
         else { throw unsupported }
       }
     }
+    var formulas = false
     for sheet in package.sheets where sheet.partPath != part {
       let other = try parts.xml(sheet.partPath)
+      formulas = formulas || !other.all("f").isEmpty
       guard
         !other.elements.contains(where: {
           [
-            "f", "formula", "formula1", "formula2", "hyperlink", "extLst",
+            "formula", "formula1", "formula2", "hyperlink", "extLst",
             "dataConsolidate", "dataRefs", "dataRef",
           ].contains($0.name)
         })
@@ -71,7 +78,7 @@ extension XLSXCellEditor {
     }
     let xml = try parts.xml(part)
     let allowed: Set<String> = [
-      "worksheet", "sheetData", "row", "c", "v", "is", "t", "r", "rPr", "b", "i", "u", "color",
+      "worksheet", "f", "sheetData", "row", "c", "v", "is", "t", "r", "rPr", "b", "i", "u", "color",
       "rFont", "sz", "family", "charset", "scheme", "pageMargins", "sheetFormatPr", "dimension",
     ]
     guard
@@ -177,6 +184,12 @@ extension XLSXCellEditor {
           "ref", "A1:" + XLSXExporter.columnName(newWidth) + String(newHeight), on: dimension))
     }
     try parts.patch(part, changes)
-    return try parts.data()
+    let output = try parts.data()
+    guard formulas || !xml.all("f").isEmpty else { return output }
+    guard let sheet = package.sheets.firstIndex(where: { $0.partPath == part }) else {
+      throw unsupported
+    }
+    return try Authoring.translateGrid(
+      .init(sheet: sheet, index: index, delta: delta, rows: rowChange), in: output)
   }
 }
