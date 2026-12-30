@@ -63,7 +63,7 @@ Use `Authoring.pdf(document:assets:)` or `Authoring.pdf(presentation:assets:)` w
 
 Apple describes [Keynote X](https://support.apple.com/guide/keynote/tana0d19882a/mac) as a beta interchange format. Its [public object model](https://github.com/apple/creator-studio-doc-format) and ZIP/JSON package make it a better target for offline slide creation than private IWA object graphs. No equivalent published Pages or Numbers interchange model was identified in [Apple's list of formats](https://support.apple.com/en-gb/105050).
 
-* **Experimental Keynote X** uses the v1.0 package with JSON and embedded resources. Use `Authoring.keyx` and `editKeyx`. Boxes, backgrounds, notes and PNG/JPEG resources use Keynote objects. Tables use native rows and styled text cells. Plots use a native single-series column chart with an embedded data grid. Use KeynoteEdit.cell with one-based coordinates and expected text for a dense, unmerged literal table. Editing targets a unique substring inside a single text or text-run string. Structural edits target simple decks. JSON is serialized again with unknown keys retained. Avoid complex navigation, builds and shared identifiers. Append uses the default theme and requires 960 × 540.
+* **Keynote X** uses the v1.0 package with JSON and embedded resources. Use `Authoring.keyx` and `editKeyx`. Boxes, backgrounds, notes and PNG/JPEG resources use Keynote objects. Table and chart creation remains experimental. Tables contain native rows and styled text cells. Plots use a native single-series column chart with an embedded data grid. Use KeynoteEdit.cell with one-based coordinates and expected text for a dense, unmerged literal table. Editing targets a unique substring inside a single text or text-run string. Structural edits target simple decks. JSON is serialized again with unknown keys retained. Avoid complex navigation, builds and shared identifiers. Append uses the default theme and requires 960 × 540.
 * **Experimental legacy edits** are explicit. Use `KeynoteTextEditor(experimentalUnicode: true)` for isolated single-run labels and `PagesEditor.replacingSimpleBody` for a single-style, single-line body. These rewrite the relevant protobuf lengths and reject indexed runs away from zero. Existing strict APIs retain their original defaults. Previews are not regenerated. Use `NumbersCellEditor.replacingScalar` for simple v5 Boolean and date literals with blank legacy records. This was tested against synthetic storage, not an app-created fixture with those cell types. Keep originals.
 * **Unsupported** operations include unrestricted body reflow, adding tables to existing Numbers files and writing native Numbers formulas. Use DOCX, XLSX and PPTX. No file extension substitution or installed application is involved.
 
@@ -88,6 +88,20 @@ Apple describes [Keynote X](https://support.apple.com/guide/keynote/tana0d19882a
 ```
 
 Encode edits as `Authoring.Edit`, then call `Authoring.apply(_:to:assets:)` with the current file bytes. For example, `{"pptx":{"_0":{"move":{"slide":3,"to":1}}}}`. Legacy iWork edits use native batches or the individual editors described above. Capture `Authoring.Failure` for validation, unsupported content, resource limits or stale values. Existing editor, archive and cancellation errors can also propagate. Never treat edited archives as sanitized files. An unchanged part can include external relationships or active content.
+
+### Create and edit Keynote X slides
+
+Use `keyx` for recipients who can import Apple's beta interchange format. For older versions, use PPTX. Both writers accept the same Markdown headings and local image keys. In `Authoring.Presentation(markdown:)`, level-one and level-two headings start slides. A horizontal rule also separates slides, including untitled slides. Fenced code remains literal.
+
+```swift
+let assets: Authoring.Assets = ["hero": .init(png, alt: "Demo workstation")]
+let deck = try Authoring.create(.init(.keyx, .markdown("# Demo\n\n![Workstation](hero)")), assets: assets)
+let updated = try Authoring.apply(
+  .keyx(.replacePicture(slide: 1, number: 1, asset: "detail")), to: deck,
+  assets: ["detail": .init(jpeg, alt: "Detail view")])
+```
+
+Image edits target 960 × 540 point slides. Use a one-based slide and picture number, counting only top-level pictures in slide order. Replacements scale proportionally inside the existing box or fill the existing rectangular mask with a centered crop. Supply alt text to update the description. Rotated geometry and custom masks are unsupported. A new picture requires a frame, for example `.picture(slide: 1, image: .init("badge", frame: .init(800, 400, 100, 80)))`. The writer adds a fresh resource so other slides using the original stay intact. Original media remains in the ZIP, so replacing an image cannot redact its bytes.
 
 ### Reproduce the examples on macOS
 

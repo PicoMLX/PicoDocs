@@ -27,6 +27,8 @@ extension Authoring {
   public enum KeynoteEdit: Codable, Sendable {
     case replace(slide: Int, find: String, with: String)
     case cell(slide: Int, table: Int, row: Int, column: Int, expected: String, value: String)
+    case picture(slide: Int, image: Picture)
+    case replacePicture(slide: Int, number: Int, asset: String)
     case notes(slide: Int, text: String)
     case remove(slide: Int)
     case move(slide: Int, to: Int)
@@ -102,6 +104,16 @@ extension Authoring {
       object["table"] = table
       contents[item]["object"] = object
       slides[i]["contents"] = contents
+    case .picture(let n, _), .replacePicture(let n, _, _):
+      let i = try index(n)
+      guard let size = root["slide_size"] as? KeynoteX.Object, size["width"] as? Double == 960,
+        size["height"] as? Double == 540
+      else {
+        throw Failure.unsupported("Image edits require a 960 × 540 Keynote X deck")
+      }
+      var writer = KeynoteX(prefix: UUID().uuidString)
+      try writer.editPicture(edit, in: &slides[i], media: media(assets))
+      for (name, bytes) in writer.resources { parts.files["Data/" + name] = bytes }
     case .notes(let n, let value):
       try checkText(value)
       slides[try index(n)]["note"] = KeynoteX.model("text", ["string": value])
@@ -204,21 +216,7 @@ private struct KeynoteX {
       case .box(let f, let bg, let text, let font, let size, let color, let bold):
         box(f, bg, text, font, size, color, bold)
       case .picture(let media, let p):
-        let name = prefix + media.name
-        resources[name] = media.asset.data
-        let ref = Self.model("resource.indirect-resource", ["filename": name])
-        var fields: Object = ["resource": Self.model("resource", ["indirect": ref])]
-        if let alt = media.asset.alt { fields["description"] = alt }
-        var bounds = p.frame
-        if p.cropX > 0 || p.cropY > 0 {
-          fields["mask"] = Self.model("image.mask", ["geometry": Self.geometry(bounds)])
-          bounds.width /= 1 - 2 * p.cropX
-          bounds.height /= 1 - 2 * p.cropY
-          bounds.x -= bounds.width * p.cropX
-          bounds.y -= bounds.height * p.cropY
-        }
-        fields["geometry"] = Self.geometry(bounds)
-        add("image", fields)
+        add("image", pictureFields(media, p))
       case .table(let f, let rows, let size):
         let w = f.width / Double(rows[0].count)
         let h = f.height / Double(rows.count)
@@ -325,5 +323,91 @@ private struct KeynoteX {
       }
     }
     return object
+  }
+}
+
+extension KeynoteX {
+  fileprivate mutating func pictureFields(_ media: Authoring.Media, _ p: Authoring.Placement)
+    -> Object
+  {
+    let name = prefix + media.name
+    resources[name] = media.asset.data
+    let ref = Self.model("resource.indirect-resource", ["filename": name])
+    var fields: Object = ["resource": Self.model("resource", ["indirect": ref])]
+    if let alt = media.asset.alt { fields["description"] = alt }
+    var bounds = p.frame
+    if p.cropX > 0 || p.cropY > 0 {
+      fields["mask"] = Self.model("image.mask", ["geometry": Self.geometry(bounds)])
+      bounds.width /= 1 - 2 * p.cropX
+      bounds.height /= 1 - 2 * p.cropY
+      bounds.x -= bounds.width * p.cropX
+      bounds.y -= bounds.height * p.cropY
+    }
+    fields["geometry"] = Self.geometry(bounds)
+    return fields
+  }
+
+  // Refit the new resource inside the existing visible rectangle. Avoid
+  // overwriting transforms and shape masks we do not know how to reproduce.
+  fileprivate static func viewport(_ image: Object) throws -> Authoring.Frame {
+    let unsupported = Authoring.Failure.unsupported("Choose a simple, rectangular Keynote image")
+    func frame(_ raw: Any?) throws -> Authoring.Frame {
+      guard let geometry = raw as? Object,
+        Set(geometry.keys).isSubset(of: ["type_identifier", "version", "position", "size"]),
+        let position = geometry["position"] as? Object, let size = geometry["size"] as? Object,
+        let x = position["x"] as? Double, let y = position["y"] as? Double,
+        let width = size["width"] as? Double, let height = size["height"] as? Double
+      else { throw unsupported }
+      return .init(x, y, width, height)
+    }
+    let original = try frame(image["geometry"])
+    guard let raw = image["mask"] else { return original }
+    guard let mask = raw as? Object,
+      Set(mask.keys).isSubset(of: ["type_identifier", "version", "geometry"])
+    else { throw unsupported }
+    return try frame(mask["geometry"])
+  }
+
+  fileprivate mutating func editPicture(
+    _ edit: Authoring.KeynoteEdit, in slide: inout Object, media: [String: Authoring.Media]
+  ) throws {
+    typealias Failure = Authoring.Failure
+    guard var contents = slide["contents"] as? [Object] else {
+      throw Failure.unsupported("Missing Keynote slide contents")
+    }
+    let picture: Authoring.Picture
+    var target: Int?
+    switch edit {
+    case .picture(_, let input):
+      picture = input
+    case .replacePicture(_, let number, let asset):
+      let images = contents.indices.filter { (contents[$0]["object"] as? Object)?["image"] != nil }
+      guard number > 0, number <= images.count else {
+        throw Failure.invalid("Choose an existing top-level image starting at 1")
+      }
+      let i = images[number - 1]
+      guard let object = contents[i]["object"] as? Object, let image = object["image"] as? Object
+      else { throw Failure.invalid("Malformed Keynote image") }
+      picture = .init(
+        asset, fit: image["mask"] == nil ? .contain : .cover, frame: try Self.viewport(image))
+      target = i
+    default: throw Failure.invalid("Expected a Keynote image edit")
+    }
+    guard let frame = picture.frame, let asset = media[picture.asset] else {
+      throw Failure.invalid("Supply an image frame and a local PNG or JPEG asset")
+    }
+    let fields = pictureFields(asset, try Authoring.Placement(picture, asset, defaultFrame: frame))
+    if let target, var object = contents[target]["object"] as? Object,
+      var image = object["image"] as? Object
+    {
+      image["mask"] = nil
+      image.merge(fields) { _, new in new }
+      object["image"] = image
+      contents[target]["object"] = object
+    } else {
+      let item = Self.model("canvas-object", ["image": Self.model("image", fields)])
+      contents.append(Self.model("slide-object", ["object": item]))
+    }
+    slide["contents"] = contents
   }
 }

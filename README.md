@@ -7,7 +7,7 @@ A Swift package for importing and converting documents for Large Language Models
 See [Authoring](docs/authoring.md) for the Swift and JSON APIs, local assets, slide layouts,
 reports, spreadsheets and searchable PDF. Experimental writers create native Pages,
 Numbers and Keynote files from blank starters bundled in the package. Keynote X
-is a separate interchange option for newer apps. Use
+supports Markdown, structured slides and targeted edits for newer versions of Keynote. Use
 `Authoring.capabilities` for runtime discovery. The format table below describes the
 original converter and exporter APIs.
 

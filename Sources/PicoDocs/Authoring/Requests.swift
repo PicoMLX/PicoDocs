@@ -27,10 +27,9 @@ extension Authoring {
           "notes",
         ]),
       .init(
-        .keyx,
-        experimental: [
-          "presentation", "table", "chart", "cell", "replace", "move", "remove", "append", "notes",
-        ]),
+        .keyx, create: ["presentation", "markdown"],
+        edit: ["replace", "move", "remove", "append", "notes", "cell", "picture", "replacePicture"],
+        experimental: ["table", "chart"]),
       .init(
         .pages, create: ["document", "markdown"], edit: ["equalLengthASCII"],
         experimental: ["document", "markdown", "nativeTemplate", "replacePhrase", "simpleBody"]),
@@ -82,6 +81,7 @@ extension Authoring {
     case (.pptx, .presentation(let deck)): return try pptx(deck, assets: assets)
     case (.key, .presentation(let deck)): return try keynote(deck)
     case (.key, .markdown(let value)): return try keynote(.init(markdown: value, nativeBullets: true))
+    case (.keyx, .markdown(let value)): return try keyx(.init(markdown: value), assets: assets)
     case (.keyx, .presentation(let deck)): return try keyx(deck, assets: assets)
     case (.pptx, .markdown(let value)): return try pptx(.init(markdown: value), assets: assets)
     case (.xlsx, .markdown(let value)): return try xlsx(.init(markdown: value))

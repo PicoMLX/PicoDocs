@@ -247,7 +247,7 @@ public struct PPTXExporter: DocumentExporter {
     }
     struct Slide { let title: String; let body: [Paragraph]; var titleInlines: [MarkdownInline]? = nil; var notes: [Paragraph]? = nil; var canvas: Authoring.Canvas? = nil }
 
-    static func slides(from result: ConverterResult) throws -> [Slide] {
+    static func slides(from result: ConverterResult, splitOnRules: Bool = false) throws -> [Slide] {
         // Preserve associated tables, including slides containing only tables.
         let explicit = result.sections.filter { $0.kind == .slide || ($0.slideNumber != nil && $0.kind != .image) }
         if !explicit.isEmpty {
@@ -341,7 +341,14 @@ public struct PPTXExporter: DocumentExporter {
 
         for block in OfficeDocumentBlocks.parse(result) {
             try Task.checkCancellation()
-            if case .heading(let level, let text) = block, level <= 2 {
+            if case .rule = block, splitOnRules {
+                // Use parsed rules so code fences and table delimiters stay literal.
+                try flush()
+                title = ""
+                titleInlines = nil
+                body = []
+                started = false
+            } else if case .heading(let level, let text) = block, level <= 2 {
                 try flush()
                 // The title placeholder shows visible text, not Markdown syntax
                 // (`# **Q4** results` -> "Q4 results"), matching the body lines.
