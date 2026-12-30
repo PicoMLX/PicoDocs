@@ -136,6 +136,10 @@ extension AuthoringTests {
     let deck = try A.pptx(
       .init([.init("Costs", plot: .init("Spend", labels: ["A", "B"], values: [1, 2]))]))
     #expect(try Self.part(deck, "ppt/charts/chart1.xml").contains("externalData"))
+    for (file, path) in [(deck, "ppt/charts/chart1.xml"), (bytes, "xl/charts/chart1.xml")] {
+      let xml = try Self.part(file, path)
+      #expect(xml.components(separatedBy: #"<c:tickLblPos val="nextTo"/>"#).count == 3)
+    }
   }
   @Test(arguments: [
     "WEBSERVICE(\"https://invalid\")", "A1+", "A0", "A1!B2", "cmd|'x'!A1",
