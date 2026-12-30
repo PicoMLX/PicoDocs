@@ -44,3 +44,15 @@ struct WordReviewTests {
     }
   }
 }
+
+extension WordReviewTests {
+  @Test func headingWithFootnoteStillAppearsInContents() throws {
+    let original = try A.docx(.init(markdown: "# Market\n\n## Costs"))
+    let noted = try A.editWord(.footnote(paragraph: 1, expected: "Market", text: "Source"), in: original)
+    let output = try A.editWord(.contents(title: "Outline"), in: noted)
+    let xml = try AuthoringParts(output).xml("word/document.xml")
+    let labels = try xml.all("w:hyperlink").map { try xml.one("w:t", in: $0).text }
+    #expect(labels == ["Market", "Costs"])
+    #expect(xml.all("w:footnoteReference").count == 1)
+  }
+}

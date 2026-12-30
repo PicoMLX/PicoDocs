@@ -185,10 +185,20 @@ extension AuthoringParts {
       try Authoring.checkText(title, limit: 128)
       var body = "<w:p><w:r><w:rPr><w:b/></w:rPr>\(Authoring.wordText(title))</w:r></w:p>"
       var used = Set<String>()
-      for item in blocks.items {
-        guard case .paragraph = item.target.location, let style = item.target.style,
+      // The editable index intentionally omits reference runs. Build a
+      // separate projection here so a footnote never hides a heading.
+      for heading in blocks.body.children where heading.tag == "p" {
+        guard let style = heading.first("pPr")?.first("pStyle")?.element.attributes["w:val"],
           ["Heading1", "Heading2", "Heading3"].contains(style)
         else { continue }
+        let projected = WordNode(element: heading.element, children: heading.children.filter { node in
+          guard node.tag == "r" else { return true }
+          let parts = node.children.filter { $0.tag != "rPr" }
+          return parts.count != 1 || parts[0].tag != "footnoteReference"
+        })
+        guard let item = WordItem(projected, .paragraph(1)) else {
+          throw Failure.unsupported("Use simple bookmarked headings with optional footnotes")
+        }
         let bookmarks = item.paragraph.children.filter { $0.tag == "bookmarkStart" }
         guard bookmarks.count == 1, let name = bookmarks[0].element.attributes["w:name"],
           !name.isEmpty, used.insert(name).inserted
