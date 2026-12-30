@@ -1,0 +1,204 @@
+import Foundation
+
+extension Authoring {
+  /// All positions are one-based. A move destination is the final slide position.
+  public enum SlideEdit: Codable, Sendable {
+    case replace(slide: Int, shape: UInt32, paragraph: Int, find: String, with: String)
+    case move(slide: Int, to: Int)
+    case duplicate(slide: Int)
+    case remove(slide: Int)
+    case append(Slide)
+    case picture(slide: Int, image: Picture)
+    case replacePicture(slide: Int, number: Int, asset: String)
+    case cell(slide: Int, table: Int, row: Int, column: Int, expected: String, value: String)
+    case notes(slide: Int, text: String)
+  }
+}
+
+extension PowerPointTextEditor {
+  public func applying(_ edit: Authoring.SlideEdit, to data: Data, assets: Authoring.Assets = [:])
+    throws -> Data
+  {
+    var deck = try Deck(data)
+    guard !deck.isProtected else { throw EditError.unsupportedPresentation }
+    func at(_ index: Int) throws -> Deck.Slide {
+      guard index > 0, index <= deck.slides.count else {
+        throw Authoring.Failure.invalid("Use an existing slide number starting at 1")
+      }
+      return deck.slides[index - 1]
+    }
+    if case .replace(let slide, let shape, let paragraph, let find, let replacement) = edit {
+      let source = try deck.text(of: at(slide))
+      let targets = source.targets.filter {
+        $0.run.shapeID == shape && $0.run.paragraphNumber == paragraph
+      }
+      guard let first = targets.first, let last = targets.last, targets.count <= 256, !find.isEmpty
+      else { throw EditError.staleRun }
+      let xml = try PartXML(Data(source.bytes))
+      // Never join across fields, hard breaks, linked or unsupported runs.
+      let span = first.element.opening.lowerBound..<last.element.range.upperBound
+      let inside = xml.elements.filter { span.contains($0.opening.lowerBound) }
+      guard inside.filter({ $0.name == "t" }).count == targets.count,
+        !inside.contains(where: { ["fld", "br", "tab"].contains($0.name) })
+      else { throw EditError.unsupportedReplacement }
+      let joined = targets.map(\.run.text).joined()
+      guard let range = joined.range(of: find, options: .literal),
+        joined[range.upperBound...].range(of: find, options: .literal) == nil
+      else { throw EditError.staleRun }
+      try Authoring.checkText(replacement)
+      let start = joined[..<range.lowerBound].utf8.count
+      let end = start + find.utf8.count
+      var cursor = 0
+      var remaining = replacement[...]
+      var edits: [Edit] = []
+      for target in targets {
+        let run = target.run
+        let bytes = run.text.utf8
+        let lower = max(0, start - cursor)
+        let upper = min(bytes.count, end - cursor)
+        defer { cursor += bytes.count }
+        guard lower < upper else { continue }
+        let old = String(decoding: bytes.dropFirst(lower).prefix(upper - lower), as: UTF8.self)
+        let take = cursor + upper == end ? remaining.count : min(old.count, remaining.count)
+        let value =
+          String(decoding: bytes.prefix(lower), as: UTF8.self) + remaining.prefix(take)
+          + String(decoding: bytes.dropFirst(upper), as: UTF8.self)
+        remaining = remaining.dropFirst(take)
+        edits.append(.init(run: run, replacement: String(value)))
+      }
+      return try applyEdits(edits, to: data)
+    }
+    var parts = try AuthoringParts(data)
+    let root = "ppt/presentation.xml"
+    let presentation = try parts.xml(root)
+    let list = try presentation.one("p:sldIdLst")
+    let ids = presentation.all("p:sldId", in: list)
+    guard ids.compactMap({ $0.attributes["id"].flatMap(UInt32.init) }) == deck.slides.map(\.id),
+      ids.count == deck.slides.count,
+      !ids.isEmpty,
+      deck.slides.allSatisfy({
+        $0.path.hasPrefix("ppt/slides/") && $0.path.split(separator: "/").count == 3
+      })
+    else { throw EditError.unsupportedPresentation }
+    switch edit {
+    case .replace: throw EditError.staleRun
+    case .move(let index, let destination):
+      _ = try at(index)
+      _ = try at(destination)
+      if index == destination { return data }
+      var ordered = ids.map { presentation.string($0.range) }
+      ordered.insert(ordered.remove(at: index - 1), at: destination - 1)
+      try parts.patch(root, zip(ids, ordered).map { .init(range: $0.range, replacement: $1) })
+    case .duplicate(let index):
+      let old = try at(index)
+      let path = try parts.newSlide(presentation, after: ids[index - 1])
+      parts.files[path] = parts.files[old.path]
+      let rel = Self.rels(old.path)
+      let links = try parts.xml(rel)
+      guard
+        !links.all("Relationship").contains(where: {
+          $0.attributes["Type"]?.lowercased().contains("comment") == true
+        })
+      else { throw EditError.unsupportedPresentation }
+      let newRel = Self.rels(path)
+      parts.files[newRel] = parts.files[rel]
+      if let note = try parts.notes(old.path) {
+        let newNote = "ppt/notesSlides/n\(UUID().uuidString).xml"
+        parts.files[newNote] = parts.files[note.path]
+        try parts.declare(newNote, "notesSlide")
+        try parts.patch(newRel, [links.attribute("Target", "/" + newNote, on: note.link)])
+        let backlinks = try parts.xml(Self.rels(note.path))
+        let back = backlinks.all("Relationship").filter {
+          $0.attributes["Type"]?.hasSuffix("/slide") == true
+            && $0.attributes["Target"].map {
+              PowerPointConverter.resolvePartPath($0, relativeTo: "ppt/notesSlides")
+            } == old.path
+        }
+        guard back.count == 1 else { throw EditError.unsupportedPresentation }
+        parts.files[Self.rels(newNote)] = parts.files[Self.rels(note.path)]
+        try parts.patch(
+          Self.rels(newNote), [backlinks.attribute("Target", "/" + path, on: back[0])])
+      }
+    case .remove(let index):
+      let old = try at(index)
+      guard ids.count > 1, presentation.all("p:custShowLst").isEmpty,
+        presentation.all("p14:sectionLst").isEmpty
+      else { throw EditError.unsupportedPresentation }
+      try parts.removeSlide(old.path, id: ids[index - 1])
+    case .append(let slide):
+      let size = try presentation.one("p:sldSz")
+      guard size.attributes["cx"] == "12192000", size.attributes["cy"] == "6858000" else {
+        throw Authoring.Failure.unsupported("Append requires a standard widescreen presentation")
+      }
+      let page = try Authoring.canvases(.init([slide]), assets)[0]
+      let path = try parts.newSlide(presentation, after: ids[ids.count - 1])
+      parts.files[path] = Data(page.xml().utf8)
+      let links = try parts.xml(Self.rels(deck.slides[0].path))
+      let layout = links.all("Relationship").filter {
+        $0.attributes["Type"]?.hasSuffix("/slideLayout") == true
+      }
+      guard layout.count == 1, layout[0].attributes["TargetMode"] != "External",
+        let target = layout[0].attributes["Target"]
+      else { throw EditError.unsupportedPresentation }
+      parts.files[Self.rels(path)] = Data(
+        AuthoringParts.relationships(AuthoringParts.link("layout", "slideLayout", target)).utf8)
+      for item in page.items {
+        if case .picture(let media, _) = item { try parts.attach(media, path, "picture") }
+      }
+      if let notes = slide.notes { try parts.setNotes(notes, path) }
+    case .picture(let index, let image):
+      let path = try at(index).path
+      let xml = try parts.xml(path)
+      guard let asset = assets[image.asset], let frame = image.frame else {
+        throw Authoring.Failure.invalid("Include an asset and a picture frame")
+      }
+      let media = try Authoring.Media(asset, index: 1)
+      let link = "img" + UUID().uuidString
+      let id = xml.all("p:cNvPr").compactMap { $0.attributes["id"].flatMap(UInt32.init) }.max() ?? 1
+      guard id < UInt32.max else { throw EditError.unsupportedPresentation }
+      try parts.attach(media, path, link)
+      try parts.append(
+        path,
+        Authoring.pictureXML(
+          media, Authoring.Placement(image, media, defaultFrame: frame), id: Int(id) + 1, link: link
+        ), to: "p:spTree")
+    case .replacePicture(let index, let number, let key):
+      let path = try at(index).path
+      let xml = try parts.xml(path)
+      let pics = xml.all("p:pic")
+      guard let asset = assets[key], number > 0, number <= pics.count else {
+        throw Authoring.Failure.invalid("Check picture number and asset")
+      }
+      let blip = try xml.one("a:blip", in: pics[number - 1])
+      let link = "img" + UUID().uuidString
+      try parts.attach(Authoring.Media(asset, index: 1), path, link)
+      try parts.patch(path, [xml.attribute("r:embed", link, on: blip)])
+    case .notes(let index, let text): try parts.setNotes(text, at(index).path)
+    case .cell(let index, let table, let row, let column, let expected, let value):
+      let path = try at(index).path
+      let xml = try parts.xml(path)
+      var parent: PartXML.Element?
+      for (tag, n) in [("a:tbl", table), ("a:tr", row), ("a:tc", column)] {
+        let all = xml.all(tag, in: parent)
+        guard n > 0, n <= all.count else {
+          throw Authoring.Failure.invalid("Check table, row and column")
+        }
+        parent = all[n - 1]
+      }
+      try Authoring.checkText(value)
+      let text = try xml.one("a:t", in: parent)
+      guard !text.selfClosing, text.text.utf8.elementsEqual(expected.utf8),
+        xml.all("a:fld", in: parent).isEmpty
+      else { throw EditError.staleRun }
+      try parts.patch(
+        path, [.init(range: text.body, replacement: OOXMLPackageWriter.escape(value))])
+    }
+    let output = try parts.data()
+    _ = try Deck(output)
+    return output
+  }
+  static func rels(_ path: String) -> String {
+    let file = path as NSString
+    return file.deletingLastPathComponent + "/_rels/" + file.lastPathComponent + ".rels"
+  }
+}
