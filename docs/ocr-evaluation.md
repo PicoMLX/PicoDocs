@@ -44,3 +44,36 @@ Both model families preserved row boundaries and all five values for the sampled
 - **TeleOCR.** The publisher labels the checkpoint Apache-2.0. A conversion maintainer published tensor-lineage evidence linking its vision encoder to Qwen2.5-VL-3B-Instruct, whose weights carry a research license. Redistribution rights for those tensors remain unresolved. It ships custom recognition code beyond the `qwen2_5_vl` model type. Exact checkpoint compatibility with Swift is unverified. TeleOCR was excluded from measurement. [Publisher card](https://huggingface.co/XingChen-AGI/TeleOCR) · [Conversion lineage evidence](https://huggingface.co/cstr/TeleOCR-GGUF/commit/1de0119f27f470cfc7ef0be14327f5953730c7e8) · [Qwen weights license](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct/blob/main/LICENSE)
 
 The Apache-2.0 terms on both measured model families permit redistribution of conversions with their applicable license and notices. Downloading a pinned checkpoint at runtime keeps the weights out of the PicoDocs binary.
+
+## Handling Vision backend failures offline
+
+On Apple platforms with Vision, `LocalOCRFallback` uses Vision's ordinary
+request and CPU retry before asking a caller-supplied offline service once.
+Successful blank recognition, invalid requests, memory errors reported by
+Vision and cancellation do not trigger the fallback. Inputs to the fallback
+are bounded to 4,000 pixels per side. If both backends fail, the original
+error is preserved. A cancellation takes precedence.
+
+For Apple silicon Macs with the optional PicoDocsMLXOCR package and an
+already provisioned checkpoint, register a service per host configuration.
+
+```swift
+let local = MLXOCRService(modelDirectory: checkpointURL)
+let service = LocalOCRFallback(fallback: local)
+let registry = DocumentConverterRegistry.default
+    .registering(ImageOCRConverter(ocr: service), priority: -1)
+    .registering(PDFConverter(ocr: service), priority: -1)
+```
+
+Use a trusted local directory accessible to the host. The parameterless MLX
+initializer can download weights, so omit it in offline workflows. The base
+library contains no MLX dependency. The host controls memory, model lifetime,
+file access and whether the injected service is offline. Language hints are
+forwarded. LightOnOCR infers language from the image.
+
+Successful fallback sections have extractionMethod `local-fallback-ocr`.
+Check `ConverterResult.failedOCRPages` for one-based PDF pages or TIFF frames
+that threw while others succeeded. This adds no empty sections to ordinary
+exports and does not turn a blank scan into an error. Visual search retains
+its metadata sections. If no text survives, ordinary exports still surface
+the first recognition error.

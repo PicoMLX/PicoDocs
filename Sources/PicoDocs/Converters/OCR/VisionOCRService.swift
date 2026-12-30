@@ -170,7 +170,7 @@ public struct VisionOCRService: OCRService {
         return text
     }
 
-    private static func isCancellation(_ error: Error) -> Bool {
+    static func isCancellation(_ error: Error) -> Bool {
         let ns = error as NSError
         return error is CancellationError ||
             (ns.domain == VNErrorDomain && ns.code == VNErrorCode.requestCancelled.rawValue) ||
@@ -178,7 +178,7 @@ public struct VisionOCRService: OCRService {
             (ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled)
     }
 
-    private static func shouldRetry(_ error: Error) -> Bool {
+    static func shouldRetry(_ error: Error) -> Bool {
         if isCancellation(error) { return false }
         let ns = error as NSError
         if ns.domain == VNErrorDomain {

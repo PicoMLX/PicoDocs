@@ -23,6 +23,10 @@ public struct ConverterResult: Sendable, Equatable, Codable {
     /// The document's content as ordered, provenance-carrying sections.
     public var sections: [DocumentSection]
 
+    /// One-based PDF page or TIFF frame numbers whose recognition threw.
+    /// Omitted for successful conversions and older encoded results.
+    public var failedOCRPages: [Int]?
+
     public init(
         title: String? = nil,
         author: String? = nil,
