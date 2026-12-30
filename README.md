@@ -82,8 +82,11 @@ print(doc.exportedContent?.joined(separator: "\n\n") ?? "")
 
 PicoDocs uses the system Vision defaults when no languages are supplied. To opt
 in to particular languages, check the identifiers supported by the current
-Vision request and pass them in priority order. An opt-in still runs one
-recognition request per OCR page.
+Vision request and pass them in priority order. Each page uses one accurate
+request with that language list. If Vision reports a compute failure, PicoDocs
+can retry the same page once on an available CPU device. A blank result is a
+success. Cancellation stops recovery, and if both attempts fail the caller
+receives the original error.
 
 Register the configured service for images and scanned PDFs on macOS.
 
