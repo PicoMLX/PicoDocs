@@ -207,7 +207,6 @@
           notes: "Ask Facilities to collect a written quote and report back."),
       ]
       let deck = A.Presentation(slides)
-      let key = A.Presentation(slides.filter { $0.plot == nil })
       var files: [String: Data] = [:]
       for (name, request) in [
         ("Recommendation.docx", A.Request(.docx, .document(report))),
@@ -215,7 +214,7 @@
         ("Costs.xlsx", .init(.xlsx, .workbook(workbook))),
         ("Decision.pptx", .init(.pptx, .presentation(deck))),
         ("Decision.pdf", .init(.pdf, .presentation(deck))),
-        ("Decision.keyx", .init(.keyx, .presentation(key))),
+        ("Decision.keyx", .init(.keyx, .presentation(deck))),
       ] {
         let file = try A.create(json: JSONEncoder().encode(request), assets: assets)
         #expect(!file.isEmpty)
