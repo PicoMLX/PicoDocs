@@ -9,6 +9,7 @@ extension Authoring {
     case number(Double, format: CellFormat? = nil)
     case boolean(Bool)
     case formula(String, cached: Double, format: CellFormat? = nil)
+    case calculated(String, format: CellFormat? = nil)
     case empty
   }
   public struct Chart: Codable, Sendable {
@@ -76,6 +77,7 @@ extension Authoring.Sheet {
       rows.allSatisfy({ row in
         !row.contains {
           if case .formula = $0 { return true }
+          if case .calculated = $0 { return true }
           return false
         }
       })
@@ -145,14 +147,9 @@ extension Authoring.Cell {
       style = format ?? .general
       type = "n"
       value = "<v>\(n)</v>"
+    case .calculated: throw Authoring.Failure.invalid("Resolve the workbook before exporting")
     case .formula(let formula, let n, let format):
-      // Only numeric arithmetic and explicit local A1 references. No external paths, macros or network functions.
-      guard LocalFormula.accepts(formula)
-      else {
-        throw Authoring.Failure.invalid(
-          "Cell \(address) needs arithmetic, local A1 references or SUM, AVERAGE, MIN, MAX without a leading ="
-        )
-      }
+      // Workbook.resolvingFormulas has already parsed and validated this expression.
       style = format ?? .general
       type = "n"
       value = "<f>\(escape(formula))</f><v>\(n)</v>"

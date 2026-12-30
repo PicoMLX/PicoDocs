@@ -69,7 +69,7 @@ let xlsx = try Authoring.xlsx(.init([costs]))
 
 Use Document(markdown:) or Workbook(markdown:) for simple input. Each Markdown table becomes a sheet of literal text. Document paragraphs and headings accept inline Markdown. A horizontal rule starts a new page. Section breaks reuse the same page size, header and footer. WordEdit.replace delegates to WordEditor. Append inserts a normal paragraph before the final section properties.
 
-GridEdit adds or removes rows and columns in a rectangular Sheet before formulas are added. For existing XLSX files use `Authoring.apply(.grid(sheet: "Data", change: .insertRow(2, [.text("A"), .number(3)])), to: bytes)`. This path requires a dense A1-based rectangular sheet with literal cells. Insert plain text, Boolean or numeric values. Existing cells keep their styles. Workbooks with formulas, shared strings, tables, drawings, ranges or specialized metadata are outside this path. Apply changes before adding these features. Keep using XLSXCellEditor for literal edits to existing files. Cells support general, decimal, dollar currency, percent (fraction) and date (Excel 1900-system serial) formatting. Explicit formulas accept local uppercase A1 arithmetic and SUM, MIN, MAX, AVERAGE, without whitespace or a leading equals sign. Provide a numeric cache for readers. Excel recalculates on open. PicoDocs does not evaluate formulas. Chart takes one-based label and value column indices, excluding the header. A Slide with a Plot uses a native chart with an embedded workbook.
+GridEdit adds or removes rows and columns in a rectangular Sheet before formulas are added. For existing XLSX files use `Authoring.apply(.grid(sheet: "Data", change: .insertRow(2, [.text("A"), .number(3)])), to: bytes)`. This path requires a dense A1-based rectangular sheet with literal cells. Insert plain text, Boolean or numeric values. Existing cells keep their styles. Workbooks with formulas, shared strings, tables, drawings, ranges or specialized metadata are outside this path. Apply changes before adding these features. Keep using XLSXCellEditor for literal edits to existing files. Cells support general, decimal, dollar currency, percent (fraction) and date (Excel 1900-system serial) formatting. Use calculated cells for local numeric evaluation or formula cells for explicit caches. Excel recalculates on open. Chart takes one-based label and value column indices, excluding the header. A Slide with a Plot uses a native chart with an embedded workbook.
 
 ## PDF on Apple platforms
 
@@ -202,3 +202,26 @@ let revised = try changes.reduce(docx) { try Authoring.editWord($1, in: $0) }
 ```
 
 Replacements preserve surrounding formatted runs and use the first affected run for changed text. Insertions inherit paragraph and first-run properties. Use plain text here. Only the main Word part changes. Positional edits support transitional Word XML with the usual w prefix, direct body paragraphs and single-paragraph cells in simple unmerged tables. They skip drawings, hyperlinks, revision markup, section breaks and other complex content and refuse documents containing cross-run field markers. Bookmarked paragraphs can be updated but cannot be removed.
+
+### Excel formulas and numeric caches
+
+Use `calculated` when the model knows the expression. `Authoring.xlsx` resolves dependencies across sheets, writes native formulas and stores numeric results in both worksheet and chart caches. Use `try book.resolvingFormulas()` for a snapshot of the workbook with calculated cells converted to cached formula cells. Keep the original model to recalculate after changing inputs. Existing `.formula(_:cached:format:)` cells retain their caller-supplied numeric caches, which also serve as inputs to dependent cells. Their expressions are checked for supported syntax and known sheets, without computing or verifying the supplied result.
+
+```swift
+let book = Authoring.Workbook([
+  .init("Costs", rows: [
+    [.text("Unit price"), .text("Quantity"), .text("Total")],
+    [.number(19.99), .number(3), .calculated("ROUND(A2*B2,2)", format: .currency)]
+  ]),
+  .init("Summary", rows: [[.calculated("IF(Costs!C2>0,Costs!C2*10%,0)")]])
+])
+let file = try Authoring.xlsx(book)
+```
+
+The corresponding JSON cell is `{"calculated":{"_0":"ROUND(A2*B2,2)","format":"currency"}}`. Use `Authoring.FormulaFunction.allCases.map(\.rawValue)` to discover functions.
+
+- Use uppercase function names and A1 columns, optional dollar signs, decimal numbers, parentheses, arithmetic (+ - * /) and postfix %. Omit the initial equals sign and spaces outside quoted sheet names. For example, `SUM('Team A''s plan'!$B$2:B8)` references another sheet in this workbook.
+- SUM, MIN, MAX, COUNT and AVERAGE accept rectangular ranges, references and numeric expressions. References in aggregates skip blanks, text and booleans. Scalar arithmetic treats blanks as zero and booleans as one or zero. Text operands are unsupported.
+- ABS takes one expression. ROUND takes a value and a literal number of digits from -15 through 15. IF takes a numeric condition or comparison (=, <>, <, <=, >, >=) and two numeric expressions. Arithmetic errors in the unselected branch are ignored. All references in both branches must be valid and acyclic for automatic evaluation.
+- Supply explicit empty cells for blanks in referenced ranges. Automatic evaluation requires references inside the supplied grids. Unsupported functions, external workbooks, division by zero and nonfinite results produce errors. Literal text cells never execute as formulas.
+- The evaluator uses Double arithmetic and decimal rounding for ROUND. Results can differ from spreadsheet applications for extreme magnitudes and floating-point precision. Limits include 2,048 UTF-8 bytes per expression, 32 nesting levels, 100,000 cells per range, 512 pending dependencies in a chain, and workbook budgets of 16 MB of expression processing and two million reference visits across validation and evaluation. Formula cells are for XLSX creation. Structural grid edits and native Numbers generation still require literal inputs.
