@@ -90,3 +90,60 @@ extension AuthoringTests {
     #expect(try Self.part(output, "ppt/slides/slide1.xml").contains("b=\"1\""))
   }
 }
+extension AuthoringTests {
+  @Test func word() throws {
+    let doc = A.Document(
+      [
+        .heading("Plan"), .paragraph("Buy **one**"), .image("a"), .list(["1", "2"]), .pageBreak,
+        .table([["A", "B"], ["1", "2"]]), .sectionBreak, .paragraph("Fin"),
+      ], header: "Report", footer: "Page", pageNumbers: true)
+    let input = try A.docx(doc, assets: ["a": .init(Self.png)])
+    let changed = try A.editWord(.replace(find: "one", with: "二"), in: input)
+    let result = try A.editWord(.append("🚀"), in: changed)
+    #expect(try WordEditor().editableText(result).contains("🚀"))
+    #expect(try Self.part(result, "word/document.xml").contains("<w:drawing>"))
+    #expect(try Self.part(result, "word/footer.xml").contains("PAGE"))
+    #expect(try Self.part(input, "word/styles.xml") == Self.part(result, "word/styles.xml"))
+  }
+  @Test func spreadsheet() async throws {
+    let sheet = A.Sheet(
+      "Costs",
+      rows: [
+        [.text("Item"), .text("Cost")], [.text("B"), .number(2, format: .currency)],
+        [.text("A"), .formula("B2*3", cached: 6)],
+      ], widths: [22, 22], frozenHeader: true, table: true, chart: .init("Spend"))
+    let bytes = try A.xlsx(
+      .init([
+        sheet,
+        .init(
+          "Other",
+          rows: [
+            [.text("=DANGER()"), .number(0.5, format: .percent), .number(45000, format: .date)]
+          ]),
+      ]))
+    let sheetXML = try Self.part(bytes, "xl/worksheets/sheet1.xml")
+    #expect(sheetXML.contains("<f>B2*3</f>"))
+    #expect(sheetXML.contains("frozen"))
+    #expect(try Self.part(bytes, "xl/charts/chart1.xml").contains("$B$2:$B$3"))
+    let read = try await SpreadsheetConverter().convert(
+      bytes, info: StreamInfo(detectedFormat: .xlsx))
+    #expect(read.sections.count == 2)
+    #expect(throws: A.Failure.self) { try sheet.applying(.removeColumn(1)) }
+    let grid = try A.Sheet("Data", rows: [[.text("one")]]).applying(.insertRow(2, [.number(1)]))
+      .applying(.insertColumn(2, [.text("B"), .empty])).applying(.removeRow(1)).applying(
+        .removeColumn(1))
+    #expect(grid.rows.count == 1 && grid.rows.first?.count == 1)
+    let deck = try A.pptx(
+      .init([.init("Costs", plot: .init("Spend", labels: ["A", "B"], values: [1, 2]))]))
+    #expect(try Self.part(deck, "ppt/charts/chart1.xml").contains("externalData"))
+  }
+  @Test(arguments: [
+    "WEBSERVICE(\"https://invalid\")", "A1+", "A0", "A1!B2", "cmd|'x'!A1",
+    String(repeating: "(", count: 512) + "A1",
+  ])
+  func unsafeFormula(_ formula: String) throws {
+    #expect(throws: A.Failure.self) {
+      try A.xlsx(.init([.init("Grid", rows: [[.formula(formula, cached: 0)]])]))
+    }
+  }
+}

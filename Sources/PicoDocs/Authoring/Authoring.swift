@@ -106,10 +106,11 @@ public enum Authoring {
     public var image: Picture?
     public var notes, background: String?
     public var shapes: [Shape]?
+    public var plot: Plot?
     public init(
       _ title: String, layout: Layout? = nil, body: String? = nil, second: String? = nil,
       rows: [[String]]? = nil, image: Picture? = nil, notes: String? = nil,
-      background: String? = nil, shapes: [Shape]? = nil
+      background: String? = nil, shapes: [Shape]? = nil, plot: Plot? = nil
     ) {
       self.title = title
       self.layout = layout
@@ -120,6 +121,7 @@ public enum Authoring {
       self.notes = notes
       self.background = background
       self.shapes = shapes
+      self.plot = plot
     }
   }
   public struct Presentation: Codable, Sendable {

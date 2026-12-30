@@ -64,8 +64,8 @@ public struct PPTXExporter: DocumentExporter {
         let hasNotes = !noteSlideIDs.isEmpty
         var written = Set<String>()
         let defaults = styled == nil ? "" : #"<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>"#
-        let types = Self.contentTypes(slideCount: count, noteSlideIDs: noteSlideIDs, defaults: defaults)
-        try addXML("[Content_Types].xml", OOXMLPackageWriter.withCoreContentType(types))
+        var types = Self.contentTypes(slideCount: count, noteSlideIDs: noteSlideIDs, defaults: defaults)
+
         try addXML("_rels/.rels", OOXMLPackageWriter.withCoreRelationship(Self.rootRels))
         try addXML("ppt/presentation.xml", Self.presentationXML(slideCount: count, notesMaster: hasNotes, wide: styled != nil))
         try addXML("ppt/_rels/presentation.xml.rels", Self.presentationRels(slideCount: count, notesMaster: hasNotes))
@@ -86,6 +86,9 @@ public struct PPTXExporter: DocumentExporter {
             try addXML("ppt/slides/slide\(i + 1).xml", try slide.canvas?.xml() ?? Self.slideXML(slide, fragmentSlides: fragmentSlides, relationships: &relationships))
             var extraRels = relationships.xml
             for item in slide.canvas?.items ?? [] {
+                if case let .chart(_, plot) = item {
+                    extraRels += try plot.install(in: &pkg, types: &types, number: i + 1)
+                }
                 guard case let .picture(media, _) = item else { continue }
                 if written.insert(media.name).inserted {
                     try pkg.addData("ppt/media/\(media.name)", media.asset.data)
@@ -107,6 +110,7 @@ public struct PPTXExporter: DocumentExporter {
             let rels = PPTXTemplates.slideRels.replacingOccurrences(of: "</Relationships>", with: extraRels + "</Relationships>")
             try addXML("ppt/slides/_rels/slide\(i + 1).xml.rels", rels)
         }
+        try addXML("[Content_Types].xml", OOXMLPackageWriter.withCoreContentType(types))
         return try pkg.data()
     }
 

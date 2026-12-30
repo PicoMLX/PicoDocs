@@ -61,6 +61,9 @@ extension Authoring.Canvas {
             "<p:txBody><a:bodyPr wrap=\"square\" lIns=\"0\" rIns=\"0\" tIns=\"0\" bIns=\"0\" anchor=\"t\"><a:normAutofit/></a:bodyPr><a:lstStyle/>\(Authoring.paragraphs(text,font,size,color,bold))</p:txBody>"
         }
         body += "</p:sp>"
+      case .chart(let f, _):
+        body +=
+          #"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="\#(id)" name="Chart"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm>\#(f.transform)</p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="chart"/></a:graphicData></a:graphic></p:graphicFrame>"#
       case .table(let f, let rows, let size):
         let count = rows[0].count
         let grid = String(

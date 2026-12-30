@@ -34,3 +34,23 @@ Themes use six-digit RGB colors. Start from grove, coast or plum. Text fitting e
 Use `PowerPointTextEditor().applying(_:to:assets:)` with a Codable `Authoring.SlideEdit`. Positions start at one. For text use the shape ID and paragraph number returned by `textRuns(in:)`. Quote one unambiguous phrase. Replacement redistributes characters among existing styled runs. Fields, line breaks and unsupported linked runs are boundaries.
 
 Structural edits target conventional Transitional PPTX packages (standard paths and prefixes, UTF-8). Append uses the first layout in a 960 × 540 pt deck and grove styling. Duplicate creates independent notes and shares referenced media and charts. Replace picture redirects one blip and retains its frame and crop. Table edits require a single literal cell run. Replacing notes replaces the body formatting. Removal rejects incoming links, sections and custom shows. These operations are for editing, not redaction. Unused assets, previews and metadata can survive. Unsupported extensions are copied without interpreting their internal references. A transaction repacks the ZIP, preserving unchanged file contents.
+
+## Reports and workbooks
+
+```swift
+let report = Authoring.Document([.heading("Results"), .paragraph("This **quarter**"),
+    .list(["Orders", "Sales"]), .pageBreak, .image("plot")], header: "Finance", pageNumbers: true)
+let docx = try Authoring.docx(report, assets: ["plot": .init(png)])
+let edited = try Authoring.editWord(.append("Reviewed"), in: docx)
+
+let costs = Authoring.Sheet("Costs", rows: [
+    [.text("Unit"), .text("Price")],
+    [.text("A"), .number(5, format: .currency)],
+    [.text("B"), .formula("B2*2", cached: 10, format: .currency)]
+], widths: [26, 18], frozenHeader: true, table: true, chart: .init("Price"))
+let xlsx = try Authoring.xlsx(.init([costs]))
+```
+
+Use Document(markdown:) or Workbook(markdown:) for simple input. Each Markdown table becomes a sheet of literal text. Document paragraphs and headings accept inline Markdown. A horizontal rule starts a new page. Section breaks reuse the same page size, header and footer. WordEdit.replace delegates to WordEditor. Append inserts a normal paragraph before the final section properties.
+
+GridEdit adds or removes rows and columns in a rectangular Sheet before formulas are added. It does not shift references in existing XLSX files. Keep using XLSXCellEditor for literal edits to existing files. Cells support general, decimal, dollar currency, percent (fraction) and date (Excel 1900-system serial) formatting. Explicit formulas accept local uppercase A1 arithmetic and SUM, MIN, MAX, AVERAGE, without whitespace or a leading equals sign. Provide a numeric cache for readers. Excel recalculates on open. PicoDocs does not evaluate formulas. Chart takes one-based label and value column indices, excluding the header. A Slide with a Plot uses a native chart with an embedded workbook.

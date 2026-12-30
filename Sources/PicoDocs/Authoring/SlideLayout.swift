@@ -23,6 +23,7 @@ extension Authoring {
   enum Item {
     case box(Frame, String?, String, String, Double, String, Bool)
     case picture(Media, Placement)
+    case chart(Frame, ChartWriter)
     case table(Frame, [[String]], Double)
   }
   struct Canvas {
@@ -49,7 +50,12 @@ extension Authoring {
           Frame(54, top + 19, width, hero ? 155 : 78), slide.title, hero ? 48 : 34, ink, bold: true)
       }
       let content = Frame(54, hero ? 311 : 151, width, hero ? 174 : 338)
-      if layout == .comparison || layout == .table {
+      if let plot = slide.plot {
+        guard layout == .text, slide.body == nil, slide.image == nil, slide.rows == nil else {
+          throw Failure.invalid("Use plot on a title-only text slide")
+        }
+        items.append(.chart(content, try plot.writer(t)))
+      } else if layout == .comparison || layout == .table {
         guard let rows = slide.rows, (2...12).contains(rows.count), let first = rows.first,
           (1...8).contains(first.count), rows.allSatisfy({ $0.count == first.count }),
           layout != .comparison || first.count == 3
