@@ -124,7 +124,7 @@ extension Authoring.Cell {
     if case .text(let s) = self { return s }
     return nil
   }
-  func xml(_ address: String, header: Bool) throws -> String {
+  func xml(_ address: String, header: Bool, includeStyle: Bool = true) throws -> String {
     let escape = OOXMLPackageWriter.escape
     var style: Authoring.CellFormat = .general
     let value: String
@@ -162,6 +162,7 @@ extension Authoring.Cell {
     }
     if header { style = .header }
     let index = Authoring.CellFormat.allCases.firstIndex(of: style) ?? 0
-    return #"<c r="\#(address)" s="\#(index)" t="\#(type)">\#(value)</c>"#
+    let styleAttribute = includeStyle ? #" s="\#(index)""# : ""
+    return #"<c r="\#(address)"\#(styleAttribute) t="\#(type)">\#(value)</c>"#
   }
 }

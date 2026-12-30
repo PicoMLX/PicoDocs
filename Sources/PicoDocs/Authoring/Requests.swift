@@ -18,7 +18,7 @@ extension Authoring {
   public static var capabilities: [Capability] {
     var result: [Capability] = [
       .init(.docx, create: ["document", "markdown"], edit: ["replace", "append"]),
-      .init(.xlsx, create: ["workbook", "markdown"], edit: ["literalCell"]),
+      .init(.xlsx, create: ["workbook", "markdown"], edit: ["literalCell", "literalGrid"]),
       .init(
         .pptx, create: ["presentation", "markdown"],
         edit: [
@@ -91,6 +91,7 @@ extension Authoring {
     case docx(WordEdit)
     case pptx(SlideEdit)
     case keyx(KeynoteEdit)
+    case grid(sheet: String, change: GridEdit)
     case xlsx(sheet: String, cell: String, expected: Cell, value: Cell)
   }
   public static func apply(_ edit: Edit, to data: Data, assets: Assets = [:]) throws -> Data {
@@ -99,6 +100,8 @@ extension Authoring {
     case .pptx(let change):
       return try PowerPointTextEditor().applying(change, to: data, assets: assets)
     case .keyx(let change): return try editKeyx(change, in: data, assets: assets)
+    case .grid(let name, let change):
+      return try XLSXCellEditor().applying(change, sheet: name, to: data)
     case .xlsx(let sheet, let cell, let expected, let value):
       func literal(_ cell: Cell) throws -> XLSXCellEditor.Value {
         switch cell {
