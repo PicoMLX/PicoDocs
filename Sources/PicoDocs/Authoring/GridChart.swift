@@ -57,7 +57,10 @@ struct GridChart {
       let values = try xml.one(item.qualified("val"), in: item)
       let labels = try rewrite(category, kind: "str", xml: xml, edits: &edits)
       let numbers = try rewrite(values, kind: "num", xml: xml, edits: &edits)
-      guard labels == numbers else { throw invalid }
+      guard labels == numbers else {
+        throw Authoring.Failure.unsupported(
+          "Chart categories and values must cover the same rows before and after the edit")
+      }
       formulas += 2
     }
     guard xml.elements.filter({ $0.name == "f" }).count == formulas else { throw invalid }
@@ -66,7 +69,7 @@ struct GridChart {
 
   private struct Span: Equatable {
     let sheet: Int
-    let first, last: Int
+    let original, updated: ClosedRange<Int>
   }
 
   private mutating func rewrite(
@@ -118,7 +121,7 @@ struct GridChart {
     guard refs[0] == cell(refs[0], start), heading || refs[1] == cell(refs[1], end) else {
       throw invalid
     }
-    let original = Span(sheet: s, first: start, last: end)
+    let original = start...end
     if shift.sheet == s {
       let n = shift.index
       if shift.rows {
@@ -197,6 +200,6 @@ struct GridChart {
           range: firstPoint.range.lowerBound..<lastPoint.range.upperBound,
           replacement: replacement))
     }
-    return original
+    return Span(sheet: s, original: original, updated: start...end)
   }
 }

@@ -44,6 +44,26 @@ struct MultiSeriesGridTests {
 
   // XlsxWriter fixture with a shared string table, two linked chart titles,
   // structured references, two omitted rows and an aggregate below the table.
+  @Test func doNotSplitPairedRangesAtTableBoundary() throws {
+    let source = try Fixture.data("xlsxwriter-markets", "xlsx")
+    // Only the numeric range is in the table. The first data-row insertion
+    // would extend it while moving the equally long outside category range.
+    let moved = try fixture.modify(source, fixture.table, "A1:D4", "B1:D4")
+    let metadata = try fixture.modify(
+      moved, fixture.table, #"<tableColumns count="4">"#, #"<tableColumns count="3">"#)
+    let externalLabels = try fixture.modify(
+      metadata, fixture.table, #"<tableColumn id="1" name="Market"/>"#, "")
+    let safe = try fixture.change(
+      externalLabels, .insertRow(3, [.text("KR"), .number(2), .number(5), .number(10)]),
+      on: "Markets")
+    #expect(try A.formulaTargets(in: safe).last?.cached == 200)
+    #expect(throws: A.Failure.self) {
+      try fixture.change(
+        externalLabels, .insertRow(2, [.text("KR"), .number(2), .number(5), .number(10)]),
+        on: "Markets")
+    }
+  }
+
   @Test func importedWorkbook() throws {
     let input = try Fixture.data("xlsxwriter-markets", "xlsx")
     let more = try fixture.change(
