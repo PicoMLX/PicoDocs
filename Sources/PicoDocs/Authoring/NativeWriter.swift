@@ -35,7 +35,7 @@ struct NativeWriter {
     parts.files["Metadata/DocumentIdentifier"] = Data(id.utf8)
     for key in parts.files.keys where key.hasPrefix("preview") { parts.files[key] = nil }
     try update(Self.metadata, type: 11006) { bytes in
-      try Self.setting(bytes, [2: Self.field(2, Array(version.utf8)) + Self.scalar(3, 0)])
+      try Self.setting(bytes, [2: Self.field(2, Self.field(2, Array(version.utf8)) + Self.scalar(3, 0))])
     }
   }
 
