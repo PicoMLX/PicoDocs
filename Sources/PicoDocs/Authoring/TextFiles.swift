@@ -74,10 +74,14 @@ extension Authoring {
         throw Failure.unsupported("XML declarations of DTDs and entities are disabled")
       }
       do {
+        // FoundationXML may return success for tiny inputs with no element callbacks.
+        var roots = 0
         try OOXMLSourceXML.scan(data, unsupported: Failure.invalid("Invalid XML"), textElements: [])
-        { _, stack, _ in
+        { _, stack, closing in
+          if stack.isEmpty && closing { roots += 1 }
           guard stack.count < 128 else { throw Failure.limit("XML nesting exceeds 128 levels") }
         }
+        guard roots == 1 else { throw Failure.invalid("Supply one complete XML root") }
       } catch let error as Failure { throw error } catch is CancellationError {
         throw CancellationError()
       } catch { throw Failure.invalid("Check XML tags, attributes and encoding") }
