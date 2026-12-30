@@ -159,6 +159,14 @@ extension XLSXCellEditor {
       guard budget >= 0 else { throw Authoring.Failure.limit("Inserted values exceed 8 MB") }
       return fragment
     }
+    func insertRows(_ fragment: String, at point: Int) {
+      if grid.body.selfClosing {
+        let end = grid.body.opening.upperBound
+        changes.append(.init(range: (end - 2)..<end, replacement: ">\(fragment)</sheetData>"))
+      } else {
+        changes.append(.init(range: point..<point, replacement: fragment))
+      }
+    }
     if rowChange && insert {
       let point = grid.insertionPoint(before: index)
       let content = try values.enumerated().map { try literal($0.element, $0.offset + 1, index) }
@@ -170,13 +178,12 @@ extension XLSXCellEditor {
       {
         height = " ht=\"\(h)\" customHeight=\"1\""
       }
-      changes.append(
-        .init(range: point..<point, replacement: "<row r=\"\(index)\"\(height)>\(content)</row>"))
+      insertRows("<row r=\"\(index)\"\(height)>\(content)</row>", at: point)
     }
     var missing = ""
     func flush(before point: Int) {
       if !missing.isEmpty {
-        changes.append(.init(range: point..<point, replacement: missing))
+        insertRows(missing, at: point)
         missing = ""
       }
     }
