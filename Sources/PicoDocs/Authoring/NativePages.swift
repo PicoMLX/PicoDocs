@@ -46,10 +46,15 @@ extension Authoring {
         try paragraph(title, count == 0 && level == 1 ? 1_731_466 : 1_731_476 + min(3, level))
       case .paragraph(let value): try paragraph(value, body)
       case .code(let value): try paragraph(value, body, literal: true)
-      case .list(let items, let ordered):
+      case .list(let items, let ordered, let numbers):
+        if let numbers {
+          guard ordered, numbers.count == items.count,
+            numbers.allSatisfy({ (0...999_999_999).contains($0) })
+          else { throw Failure.invalid("Supply one valid number per ordered item") }
+        }
         for (i, item) in items.enumerated() {
           try checkText(item, limit: 32768)
-          try paragraph((ordered ? "\(i+1). " : "• ") + item, body)
+          try paragraph((ordered ? "\(numbers?[i] ?? i + 1). " : "• ") + item, body)
         }
       default:
         throw Failure.unsupported("Use DOCX for images, tables and explicit page or section breaks")
