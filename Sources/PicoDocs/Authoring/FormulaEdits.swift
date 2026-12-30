@@ -554,3 +554,16 @@ extension AuthoringParts {
     if !changes.isEmpty { try patch(path, changes) }
   }
 }
+
+extension Authoring {
+  static func checkFormulaCaches(_ data: Data, report: inout QualityReport) throws {
+    var doc = try FormulaDocument(data)
+    guard doc.targets.contains(where: { if case .formula = $0.content { return true }; return false }) else { return }
+    let recalculated = try FormulaDocument(doc.apply([])).targets
+    let original = doc.targets
+    guard original.count == recalculated.count else { throw Failure.unsupported("Formula targets changed") }
+    for (before,after) in zip(original,recalculated) where before.cached != after.cached {
+      report.add(.staleFormula,before.sheet+"!"+before.cell)
+    }
+  }
+}
