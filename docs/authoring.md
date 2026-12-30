@@ -152,3 +152,7 @@ let deck = try Authoring.keynote(.init([.init("Results", body: "Revenue rose.", 
 ```
 
 To generate native examples on macOS, point `PICODOCS_NATIVE_EXAMPLES` at an existing output directory and run `swift test --filter NativeCreationTests`. This replaces Recommendation.pages, Costs.numbers and Decision.key in that directory.
+
+### Application checks
+
+The coffee examples were opened and exported to PDF on macOS with Pages, Numbers and Keynote 16.0. Pages rendered the one-page native report and two-page DOCX. Numbers read the native table and opened both XLSX sheets with the cost chart. Keynote read the three-slide native deck and presenter notes, and rendered the seven-slide PPTX and Keynote X decks. These checks cover the samples only. Microsoft Office and iWork 14.5 rendering remain unverified. The apps were used for development checks only.

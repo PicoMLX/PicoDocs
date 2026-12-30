@@ -147,6 +147,16 @@ extension NativeCreationTests {
 }
 
 extension NativeCreationTests {
+  @Test func markdownMarkers() throws {
+    let markdown = "# Tasks\n\n- Review\n- Sign"
+    let key = try A.Presentation(markdown: markdown, nativeBullets: true)
+    #expect(key.slides.first?.body == "Review\nSign")
+    let office = try A.Presentation(markdown: markdown)
+    #expect(office.slides.first?.body == "• Review\n• Sign")
+    let ordered = try A.Presentation(markdown: "# Steps\n\n5. Review\n6. Sign")
+    #expect(ordered.slides.first?.body == "5. Review\n6. Sign")
+  }
+
   @Test func nativeRequests() async throws {
     let data = try A.create(.init(.key, .markdown("# Café ☕\n\n東京\n\n---\n\n# Conclusion\n\nFin")))
     let result = try await PicoDocsEngine.convert(data: data, filename: "Demo.key")
