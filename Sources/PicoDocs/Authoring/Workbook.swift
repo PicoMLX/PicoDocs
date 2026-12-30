@@ -55,7 +55,7 @@ extension Authoring {
         sheets.append(
           .init(
             "Sheet\(sheets.count+1)",
-            rows: rows.map { $0.map { .text(MarkdownInlineParser.parse($0).plainText) } }))
+            rows: rows.map { $0.map { .text(MarkdownInlineParser.parse($0, tableCell: true).plainText) } }))
       }
       guard !sheets.isEmpty else { throw Failure.invalid("Include a Markdown table") }
       self.init(sheets)
