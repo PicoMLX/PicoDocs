@@ -30,7 +30,11 @@ extension Authoring {
         try MarkdownBlockParser.parse(markdown).map { block in
           switch block {
           case .heading(let level, let text): return .heading(text, level: level)
-          case .paragraph(let text), .code(let text): return .paragraph(text)
+          case .paragraph(let text):
+            let nodes = MarkdownInlineParser.parse(text)
+            if nodes.count == 1, case .image(_, let source) = nodes[0] { return .image(source) }
+            return .paragraph(text)
+          case .code(let text): return .paragraph(text)
           case .table(let rows): return .table(rows)
           case .list(let list):
             return .list(try PPTXExporter.bodyLines([block]).map(\.text), ordered: list.ordered)

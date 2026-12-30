@@ -1,0 +1,148 @@
+import Foundation
+
+extension Authoring {
+  public enum Format: String, Codable, Sendable {
+    case docx, xlsx, pptx, pdf, keyx, pages, numbers, key
+  }
+  public struct Capability: Codable, Sendable {
+    public let format: Format
+    public let create, edit, experimental: [String]
+    init(_ format: Format, create: [String] = [], edit: [String] = [], experimental: [String] = [])
+    {
+      self.format = format
+      self.create = create
+      self.edit = edit
+      self.experimental = experimental
+    }
+  }
+  public static var capabilities: [Capability] {
+    var result: [Capability] = [
+      .init(.docx, create: ["document", "markdown"], edit: ["replace", "append"]),
+      .init(.xlsx, create: ["workbook", "markdown"], edit: ["literalCell"]),
+      .init(
+        .pptx, create: ["presentation", "markdown"],
+        edit: [
+          "replace", "move", "duplicate", "remove", "append", "picture", "replacePicture", "cell",
+          "notes",
+        ]),
+      .init(.keyx, experimental: ["presentation", "replace", "move", "remove", "append", "notes"]),
+      .init(.pages, edit: ["equalLengthASCII"], experimental: ["simpleBody"]),
+      .init(.key, edit: ["equalLengthASCII"], experimental: ["singleRunUnicode"]),
+      .init(.numbers, edit: ["number", "plainText"], experimental: ["date", "boolean"]),
+    ]
+    #if canImport(CoreGraphics) && canImport(CoreText) && canImport(ImageIO)
+      result.append(.init(.pdf, create: ["document", "presentation", "markdown"]))
+    #endif
+    return result
+  }
+  public enum Content: Codable, Sendable {
+    case document(Document)
+    case workbook(Workbook)
+    case presentation(Presentation)
+    case markdown(String)
+  }
+  public struct Request: Codable, Sendable {
+    public var format: Format
+    public var content: Content
+    public init(_ format: Format, _ content: Content) {
+      self.format = format
+      self.content = content
+    }
+  }
+  public static func create(_ request: Request, assets: Assets = [:]) throws -> Data {
+    switch (request.format, request.content) {
+    case (.docx, .document(let doc)): return try docx(doc, assets: assets)
+    case (.xlsx, .workbook(let book)): return try xlsx(book)
+    case (.pptx, .presentation(let deck)): return try pptx(deck, assets: assets)
+    case (.keyx, .presentation(let deck)): return try keyx(deck, assets: assets)
+    case (.pptx, .markdown(let value)): return try pptx(.init(markdown: value), assets: assets)
+    case (.xlsx, .markdown(let value)): return try xlsx(.init(markdown: value))
+    case (.docx, .markdown(let value)): return try docx(.init(markdown: value), assets: assets)
+    #if canImport(CoreGraphics) && canImport(CoreText) && canImport(ImageIO)
+      case (.pdf, .presentation(let deck)): return try pdf(presentation: deck, assets: assets)
+      case (.pdf, .document(let doc)): return try pdf(document: doc, assets: assets)
+      case (.pdf, .markdown(let value)):
+        return try pdf(document: .init(markdown: value), assets: assets)
+    #endif
+    default:
+      throw Failure.unsupported(
+        "Check Authoring.capabilities for valid \(request.format.rawValue) inputs")
+    }
+  }
+  public static func create(json: Data, assets: Assets = [:]) throws -> Data {
+    guard json.count <= 8_000_000 else { throw Failure.limit("JSON exceeds 8 MB") }
+    let request: Request
+    do { request = try JSONDecoder().decode(Request.self, from: json) } catch let error
+      as DecodingError
+    {
+      let context: DecodingError.Context
+      switch error {
+      case .keyNotFound(_, let info), .typeMismatch(_, let info), .valueNotFound(_, let info),
+        .dataCorrupted(let info):
+        context = info
+      @unknown default: throw Failure.invalid("Invalid authoring JSON")
+      }
+      let path = context.codingPath.map(\.stringValue).joined(separator: ".")
+      throw Failure.invalid("\(path.prefix(200)) \(context.debugDescription.prefix(300))")
+    }
+    return try create(request, assets: assets)
+  }
+  public enum Edit: Codable, Sendable {
+    case docx(WordEdit)
+    case pptx(SlideEdit)
+    case keyx(KeynoteEdit)
+    case xlsx(sheet: String, cell: String, expected: Cell, value: Cell)
+  }
+  public static func apply(_ edit: Edit, to data: Data, assets: Assets = [:]) throws -> Data {
+    switch edit {
+    case .docx(let change): return try editWord(change, in: data)
+    case .pptx(let change):
+      return try PowerPointTextEditor().applying(change, to: data, assets: assets)
+    case .keyx(let change): return try editKeyx(change, in: data, assets: assets)
+    case .xlsx(let sheet, let cell, let expected, let value):
+      func literal(_ cell: Cell) throws -> XLSXCellEditor.Value {
+        switch cell {
+        case .text(let string): return .text(string)
+        case .number(let n, nil) where n.isFinite: return .number(n)
+        default:
+          throw Failure.unsupported("Supply an unformatted number or plain text for cell edits")
+        }
+      }
+      let address = XLSXCellEditor.Address(sheetName: sheet, cell: cell)
+      return try XLSXCellEditor().applyEdits(
+        [.init(address: address, expected: literal(expected), replacement: literal(value))],
+        to: data)
+    }
+  }
+}
+
+extension Authoring.Request {
+  private enum Field: String, CodingKey { case format, document, workbook, presentation, markdown }
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: Field.self)
+    format = try values.decode(Authoring.Format.self, forKey: .format)
+    let keys = values.allKeys.filter { $0 != .format }
+    guard keys.count == 1, let key = keys.first else {
+      throw Authoring.Failure.invalid(
+        "Include exactly one of document, workbook, presentation or markdown")
+    }
+    switch key {
+    case .document: content = .document(try values.decode(Authoring.Document.self, forKey: key))
+    case .workbook: content = .workbook(try values.decode(Authoring.Workbook.self, forKey: key))
+    case .presentation:
+      content = .presentation(try values.decode(Authoring.Presentation.self, forKey: key))
+    case .markdown: content = .markdown(try values.decode(String.self, forKey: key))
+    case .format: throw Authoring.Failure.invalid("Missing content")
+    }
+  }
+  public func encode(to encoder: Encoder) throws {
+    var values = encoder.container(keyedBy: Field.self)
+    try values.encode(format, forKey: .format)
+    switch content {
+    case .document(let d): try values.encode(d, forKey: .document)
+    case .workbook(let b): try values.encode(b, forKey: .workbook)
+    case .presentation(let p): try values.encode(p, forKey: .presentation)
+    case .markdown(let m): try values.encode(m, forKey: .markdown)
+    }
+  }
+}
