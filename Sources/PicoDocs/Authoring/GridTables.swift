@@ -110,12 +110,12 @@ extension GridShift {
 
   func updateTables(
     _ paths: [String], parts: inout AuthoringParts, width: Int, height: Int,
-    values: [Authoring.Cell], source: PartXML
+    values: [Authoring.Cell], source: PartXML, shared: [String: String]
   ) throws -> (headers: [Int: Int], regions: [GridRegion]) {
     guard !paths.isEmpty else { return ([:], []) }
     // Elements are in closing order. Collect a single literal per header
     // candidate without repeatedly scanning the sheet for each column.
-    var labels = [String: String]()
+    var labels = shared
     var text: [PartXML.Element] = []
     for e in source.elements {
       if e.name == "t" { text.append(e) }

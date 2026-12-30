@@ -35,8 +35,8 @@ extension Authoring {
     }
   }
 
-  static func translateGrid(_ shift: GridShift, in data: Data) throws -> Data {
-    var doc = try FormulaDocument(data, grid: true)
+  static func translateGrid(_ shift: GridShift, in data: Data, shared: [String]) throws -> Data {
+    var doc = try FormulaDocument(data, shared: shared)
     return try doc.translate(shift)
   }
 
@@ -148,7 +148,7 @@ private struct FormulaDocument {
     "Use ordinary unprotected XLSX numeric cells and local scalar formulas")
   private static let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 
-  init(_ data: Data, grid: Bool = false) throws {
+  init(_ data: Data, shared: [String]? = nil) throws {
     parts = try AuthoringParts(data)
     package = try SpreadsheetPackage(
       archive: Archive(data: data, accessMode: .read, pathEncoding: nil))
@@ -206,7 +206,7 @@ private struct FormulaDocument {
         throw Self.unsupported
       }
       let rows = try Self.read(
-        source, s, sheet.name, &budget, &locations, labels: grid && !charts.isEmpty)
+        source, s, sheet.name, &budget, &locations, shared: charts.isEmpty ? nil : shared)
       book.sheets.append(.init(sheet.name, rows: rows))
     }
   }
@@ -215,8 +215,9 @@ private struct FormulaDocument {
   // projection before allocation so sparse cells cannot amplify a small ZIP.
   private static func read(
     _ data: Data, _ s: Int, _ name: String, _ budget: inout Int, _ locations: inout [Location],
-    labels: Bool
+    shared: [String]?
   ) throws -> [[A.Cell]] {
+    let labels = shared != nil
     var entries: [(Address, A.Cell)] = []
     var found: [Location] = []
     var row = 0
@@ -307,8 +308,10 @@ private struct FormulaDocument {
       guard kind == "n" || formula == nil else { throw unsupported }
       let cell: A.Cell
       switch kind {
-      case "inlineStr", "s":
-        guard !labels || (kind == "inlineStr" && inlineLabel != nil) else { throw unsupported }
+      case "s":
+        cell = .text(try shared.map { try GridStrings.label(value, in: $0) } ?? "")
+      case "inlineStr":
+        guard !labels || inlineLabel != nil else { throw unsupported }
         cell = .text(inlineLabel ?? "")
       case "b":
         guard value == "0" || value == "1" else { throw unsupported }

@@ -13,7 +13,7 @@ extension XLSXCellEditor {
   public func applying(_ edit: Authoring.GridEdit, sheet name: String, to data: Data) throws -> Data
   {
     let unsupported = Authoring.Failure.unsupported(
-      "Grid changes require a dense, unprotected workbook without shared strings, merged cells or unsupported drawings"
+      "Grid changes require a dense, unprotected workbook without merged cells or unsupported drawings"
     )
     var parts = try AuthoringParts(data)
     let package = try SpreadsheetPackage(
@@ -23,7 +23,7 @@ extension XLSXCellEditor {
       throw EditError.unknownWorksheet
     }
     let workbook = try parts.xml(package.workbookPath)
-    guard !package.isSigned, package.sharedStringsPath == nil, package.sheets.count <= 64,
+    guard !package.isSigned, package.sheets.count <= 64,
       Set(package.sheets.map(\.partPath)).count == package.sheets.count,
       !workbook.elements.contains(where: {
         ["definedNames", "workbookProtection", "externalReferences", "pivotCaches", "extLst"]
@@ -32,10 +32,12 @@ extension XLSXCellEditor {
       workbook.elements.filter({ $0.name == "sheet" }).count == package.sheets.count
     else { throw unsupported }
 
+    var strings = try GridStrings(package, parts: parts)
     var linked = try GridParts(parts, package: package)
     var formulas = false
     for sheet in package.sheets where sheet.partPath != part {
       let other = try parts.xml(sheet.partPath)
+      _ = try strings.scan(other)
       try linked.visit(sheet.partPath, xml: other, package: package, parts: parts)
       formulas = formulas || !other.all("f").isEmpty
       guard
@@ -50,6 +52,7 @@ extension XLSXCellEditor {
     let xml = try parts.xml(part)
     try linked.visit(part, xml: xml, package: package, parts: parts)
     try linked.check()
+    let shared = try strings.scan(xml, collect: true)
     let allowed: Set<String> = [
       "drawing", "tableParts", "tablePart", "cols", "col", "sheetViews", "sheetView", "pane",
       "autoFilter",
@@ -103,7 +106,7 @@ extension XLSXCellEditor {
     var changes = try shift.sheetMetadata(xml, width: width, height: rows.count)
     let tables = try shift.updateTables(
       linked.tables[part] ?? [], parts: &parts, width: width,
-      height: rows.count, values: values, source: xml)
+      height: rows.count, values: values, source: xml, shared: shared)
     if let drawing = linked.drawings[part] {
       try shift.moveChartAnchors(drawing, parts: &parts)
     }
@@ -126,7 +129,7 @@ extension XLSXCellEditor {
       } else if rowTables.contains(where: { $0.columns.contains(column) }) {
         let next = cells[(adjacentRow - 1) * width + column - 1]
         switch (cell, next.attributes["t"] ?? "n") {
-        case (.number, "n"), (.text, "inlineStr"), (.boolean, "b"): template = next
+        case (.number, "n"), (.text, "inlineStr"), (.text, "s"), (.boolean, "b"): template = next
         default: break
         }
       }
@@ -154,8 +157,12 @@ extension XLSXCellEditor {
       try Task.checkCancellation()
       let r = offset + 1
       let removeRow = rowChange && !insert && r == index
-      guard row.attributes["r"] == String(r), row.attributes["spans"] == nil else {
+      guard row.attributes["r"] == String(r) else {
         throw unsupported
+      }
+      // Excel writes optional block-wide bounds. Keep them valid as cells move.
+      if !removeRow, row.attributes["spans"] != nil {
+        changes.append(try xml.attribute("spans", "1:\(newWidth)", on: row))
       }
       let updatedRow = r + (rowChange && r >= index ? delta : 0)
       if removeRow {
@@ -173,10 +180,14 @@ extension XLSXCellEditor {
         let cell = cells[offset * width + c - 1]
         guard row.body.contains(cell.opening.lowerBound),
           cell.attributes["r"] == XLSXExporter.columnName(c) + String(r),
-          ["inlineStr", "b", "n", "d"].contains(cell.attributes["t"] ?? "n")
+          ["inlineStr", "s", "b", "n", "d"].contains(cell.attributes["t"] ?? "n")
         else { throw unsupported }
-        if removeRow { continue }
+        if removeRow {
+          strings.removed(cell)
+          continue
+        }
         if !rowChange && !insert && c == index {
+          strings.removed(cell)
           changes.append(.init(range: cell.range, replacement: ""))
           continue
         }
@@ -193,11 +204,12 @@ extension XLSXCellEditor {
           "ref", "A1:" + XLSXExporter.columnName(newWidth) + String(newHeight), on: dimension))
     }
     try parts.patch(part, changes)
+    try strings.finish(&parts)
     let output = try parts.data()
     guard
       formulas || !linked.drawings.isEmpty || !xml.all("f").isEmpty
         || !linked.tables.values.allSatisfy({ $0.isEmpty })
     else { return output }
-    return try Authoring.translateGrid(shift, in: output)
+    return try Authoring.translateGrid(shift, in: output, shared: strings.items)
   }
 }
