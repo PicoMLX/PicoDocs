@@ -27,7 +27,7 @@ struct AuthoringReviewTests {
         var parts = try AuthoringParts(source)
         let path = WordEditor.documentPath
         let xml = try AuthoringTests.part(source, path)
-        let padding = String(repeating: "<!--" + String(repeating: "x", count: 1024 * 1024) + "-->", count: 16)
+        let padding = String(repeating: " ", count: 16 * 1024 * 1024)
         parts.files[path] = Data(xml.replacingOccurrences(of: "<w:body>", with: "<w:body>" + padding).utf8)
         let result = try A.editWord(.append("end"), in: parts.data())
         #expect(try AuthoringTests.part(result, path).hasSuffix("</w:body></w:document>"))
