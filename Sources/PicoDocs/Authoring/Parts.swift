@@ -46,16 +46,19 @@ struct AuthoringParts {
     }
     return try out.data()
   }
+  private func xmlLimit(_ path: String) -> Int {
+    path == WordEditor.documentPath ? WordEditor.maximumDocumentBytes : PartXML.defaultLimit
+  }
   func xml(_ path: String) throws -> PartXML {
     guard let bytes = files[path] else {
       throw Failure.unsupported("Missing part \(path.prefix(128))")
     }
-    return try PartXML(bytes)
+    return try PartXML(bytes, maximumBytes: xmlLimit(path))
   }
   mutating func patch(_ path: String, _ edits: [OOXMLSourceXML.Splice]) throws {
     guard let data = files[path] else { throw PicoDocsError.fileCorrupted }
-    let output = try OOXMLSourceXML.applying(edits, to: Array(data), maximumBytes: 16 * 1024 * 1024)
-    _ = try PartXML(output)
+    let output = try OOXMLSourceXML.applying(edits, to: Array(data), maximumBytes: xmlLimit(path))
+    _ = try PartXML(output, maximumBytes: xmlLimit(path))
     files[path] = output
   }
   mutating func append(_ path: String, _ xml: String, to tag: String) throws {
@@ -70,9 +73,10 @@ struct PartXML {
   typealias Element = OOXMLSourceXML.Element
   let bytes: [UInt8]
   let elements: [Element]
-  init(_ data: Data) throws {
-    guard data.count <= 16 * 1024 * 1024 else {
-      throw Authoring.Failure.limit("XML exceeds 16 MiB")
+  static let defaultLimit = 16 * 1024 * 1024
+  init(_ data: Data, maximumBytes: Int = Self.defaultLimit) throws {
+    guard data.count <= maximumBytes else {
+      throw Authoring.Failure.limit("XML exceeds \(maximumBytes) bytes")
     }
     bytes = Array(data)
     var found: [Element] = []

@@ -183,6 +183,7 @@ import Foundation
     func report(_ doc: Authoring.Document, _ assets: [String: Authoring.Media]) throws {
       func next() throws {
         try begin()
+        fill(Frame(0, 0, 612, 792), theme.paper)
         try label(doc.header ?? "", Frame(60, 31, 490, 22), 10, theme.ink, bold: true)
         fill(Frame(60, 55, 492, 1), theme.accent)
         fill(Frame(60, 736, 492, 1), theme.tint)
@@ -195,11 +196,11 @@ import Foundation
       func space(_ points: Double) throws { if y + points > 714 { try next() } }
       func plain(_ value: String) -> String { MarkdownInlineParser.parse(value).plainText }
       func paragraph(
-        _ value: String, _ size: Double = 12, heading: Bool = false, indent: Double = 0
+        _ value: String, _ size: Double = 12, heading: Bool = false, indent: Double = 0, literal: Bool = false
       ) throws {
-        let value = plain(value)
+        let value = literal ? value : plain(value)
         let setter = text(
-          value, heading ? theme.heading : theme.body, size, heading ? theme.accent : theme.ink,
+          value, literal ? "Courier" : heading ? theme.heading : theme.body, size, heading ? theme.accent : theme.ink,
           heading)
         var offset = 0
         let count = value.utf16.count
@@ -223,6 +224,7 @@ import Foundation
         case .heading(let value, let level):
           try paragraph(value, level == 1 ? 27 : 17, heading: true)
         case .paragraph(let value): try paragraph(value)
+        case .code(let code): try paragraph(code, 11, literal: true)
         case .list(let lines, let ordered):
           for (i, line) in lines.enumerated() {
             try paragraph((ordered ? "\(i+1). " : "•  ") + line, indent: 12)
@@ -258,7 +260,7 @@ import Foundation
           for (i, values) in rows.enumerated() {
             let strings = values.map(plain)
             let h = try measured(strings)
-            let extra = i == 0 && rows.count > 1 ? try measured(rows[1]) : 0
+            let extra = i == 0 && rows.count > 1 ? try measured(rows[1].map(plain)) : 0
             if y + h + extra > 714 {
               try next()
               if i > 0 {
