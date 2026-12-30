@@ -13,7 +13,7 @@ extension XLSXCellEditor {
   public func applying(_ edit: Authoring.GridEdit, sheet name: String, to data: Data) throws -> Data
   {
     let unsupported = Authoring.Failure.unsupported(
-      "Grid changes require a dense, unprotected workbook without drawings, shared strings, ranges or column metadata"
+      "Grid changes require a dense, unprotected workbook without shared strings, merged cells or unsupported drawings"
     )
     var parts = try AuthoringParts(data)
     let package = try SpreadsheetPackage(
@@ -32,40 +32,11 @@ extension XLSXCellEditor {
       workbook.elements.filter({ $0.name == "sheet" }).count == package.sheets.count
     else { throw unsupported }
 
-    // A chart, table or drawing can live anywhere in an OPC package. Reject
-    // reference-bearing content types even in parts with nonstandard names.
-    let contentTypes = try parts.xml("[Content_Types].xml")
-    for declaration in contentTypes.elements
-    where ["Default", "Override"].contains(declaration.name) {
-      guard let type = declaration.attributes["ContentType"]?.lowercased(),
-        ![
-          "chart", "drawing", "table", "pivot", "externallink", "macroenabled",
-          "vbaproject", "calcchain", "comments",
-        ].contains(where: { type.contains($0) })
-      else { throw unsupported }
-    }
-    // A simple workbook only needs the package and workbook relationship
-    // parts. Reject worksheet relationships, even for relocated worksheets.
-    let path = package.workbookPath as NSString
-    let base = path.deletingLastPathComponent
-    let workbookRels =
-      (base.isEmpty ? "" : base + "/") + "_rels/" + path.lastPathComponent + ".rels"
-    for path in parts.files.keys {
-      guard !path.lowercased().hasSuffix(".bin") else { throw unsupported }
-      guard path.lowercased().hasSuffix(".rels") else { continue }
-      guard path == "_rels/.rels" || path == workbookRels else { throw unsupported }
-      for link in try parts.xml(path).elements where link.name == "Relationship" {
-        guard let type = link.attributes["Type"]?.split(separator: "/").last,
-          [
-            "officeDocument", "core-properties", "extended-properties", "custom-properties",
-            "worksheet", "styles", "theme",
-          ].contains(String(type))
-        else { throw unsupported }
-      }
-    }
+    var linked = try GridParts(parts, package: package)
     var formulas = false
     for sheet in package.sheets where sheet.partPath != part {
       let other = try parts.xml(sheet.partPath)
+      try linked.visit(sheet.partPath, xml: other, package: package)
       formulas = formulas || !other.all("f").isEmpty
       guard
         !other.elements.contains(where: {
@@ -77,13 +48,16 @@ extension XLSXCellEditor {
       else { throw unsupported }
     }
     let xml = try parts.xml(part)
+    try linked.visit(part, xml: xml, package: package)
+    try linked.check()
     let allowed: Set<String> = [
+      "tableParts", "tablePart", "cols", "col", "sheetViews", "sheetView", "pane", "autoFilter",
       "worksheet", "f", "sheetData", "row", "c", "v", "is", "t", "r", "rPr", "b", "i", "u", "color",
       "rFont", "sz", "family", "charset", "scheme", "pageMargins", "sheetFormatPr", "dimension",
     ]
     guard
       xml.elements.allSatisfy({
-        allowed.contains($0.qualifiedName)
+        allowed.contains($0.qualifiedName) && ($0.name != "f" || $0.attributes.isEmpty)
           && $0.namespace == "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
       })
     else { throw unsupported }
@@ -121,19 +95,33 @@ extension XLSXCellEditor {
     let newWidth = width + (rowChange ? 0 : delta)
     let newHeight = rows.count + (rowChange ? delta : 0)
     try XLSXExporter.validateDimensions(rows: newHeight, columns: newWidth)
+    guard let sheet = package.sheets.firstIndex(where: { $0.partPath == part }) else {
+      throw unsupported
+    }
+    let shift = GridShift(sheet: sheet, index: index, delta: delta, rows: rowChange)
+    var changes = try shift.sheetMetadata(xml, width: width, height: rows.count)
+    let headerStyles = try shift.updateTables(
+      linked.tables[part] ?? [], parts: &parts, width: width,
+      height: rows.count, values: values, source: xml)
     var budget = 8_000_000
     func literal(_ cell: Authoring.Cell, _ column: Int, _ row: Int) throws -> String {
       switch cell {
       case .text, .number(_, nil), .boolean: break
       default: throw Authoring.Failure.invalid("Insert plain text, Boolean or numeric values")
       }
-      let fragment = try cell.xml(
+      var fragment = try cell.xml(
         XLSXExporter.columnName(column) + String(row), header: false, includeStyle: false)
+      // Use an existing header style rather than assuming the author's style IDs.
+      if let sourceColumn = headerStyles[row] {
+        let adjacent = cells[(row - 1) * width + sourceColumn - 1]
+        if let style = adjacent.attributes["s"].flatMap(UInt32.init) {
+          fragment = "<c s=\"\(style)\"" + fragment.dropFirst(2)
+        }
+      }
       budget -= fragment.utf8.count
       guard budget >= 0 else { throw Authoring.Failure.limit("Inserted values exceed 8 MB") }
       return fragment
     }
-    var changes: [OOXMLSourceXML.Splice] = []
     if rowChange && insert {
       let point = index > rows.count ? body.body.upperBound : rows[index - 1].range.lowerBound
       let content = try values.enumerated().map { try literal($0.element, $0.offset + 1, index) }
@@ -185,11 +173,8 @@ extension XLSXCellEditor {
     }
     try parts.patch(part, changes)
     let output = try parts.data()
-    guard formulas || !xml.all("f").isEmpty else { return output }
-    guard let sheet = package.sheets.firstIndex(where: { $0.partPath == part }) else {
-      throw unsupported
-    }
-    return try Authoring.translateGrid(
-      .init(sheet: sheet, index: index, delta: delta, rows: rowChange), in: output)
+    guard formulas || !xml.all("f").isEmpty || !linked.tables.values.allSatisfy({ $0.isEmpty })
+    else { return output }
+    return try Authoring.translateGrid(shift, in: output)
   }
 }
