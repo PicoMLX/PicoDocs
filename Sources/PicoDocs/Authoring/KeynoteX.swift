@@ -254,6 +254,11 @@ private struct KeynoteX {
             "default_row_height": h, "default_column_width": w, "content": content,
           ])
       case .chart(let frame, let plot):
+        // Keynote positions the plot area itself. Its axis labels and
+        // title extend past that frame on import.
+        let plotArea = Authoring.Frame(
+          frame.x + 64, frame.y + 44, frame.width - 80, frame.height - 84)
+        try plotArea.validate()
         let rows = plot.sheet.rows.dropFirst()
         let labels = rows.compactMap { $0[plot.chart.labels - 1].label }
         let values = rows.compactMap { $0[plot.chart.values - 1].numeric }
@@ -282,7 +287,7 @@ private struct KeynoteX {
             "column": Self.model(
               "column-chart",
               [
-                "geometry": Self.geometry(frame),
+                "geometry": Self.geometry(plotArea),
                 "data": data, "title": title, "show_legend": false, "series": [series],
               ])
           ])
