@@ -8,7 +8,7 @@ extension GridShift {
       "Use native chart frames anchored to one or two cells, without other drawing objects")
     let ns = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
     guard let data = parts.files[path] else { throw invalid }
-    let xml = try PartXML(data, textElements: ["row", "col"])
+    let xml = try PartXML(data, textElements: ["row", "col", "rowOff", "colOff"])
     let anchors = xml.elements.filter { $0.name == "oneCellAnchor" || $0.name == "twoCellAnchor" }
     guard (1...64).contains(anchors.count),
       xml.elements.last?.name == "wsDr", xml.elements.last?.namespace == ns,
@@ -30,19 +30,21 @@ extension GridShift {
         xml.elements.filter({ $0.name == "chart" && frame.body.contains($0.opening.lowerBound) })
           .count == 1
       else { throw invalid }
-      func marker(_ end: String) throws -> (Int, Int) {
+      func marker(_ end: String) throws -> ((Int, Int64), (Int, Int64)) {
         let parent = try xml.one(anchor.qualified(end), in: anchor)
-        func coordinate(_ axis: String, limit: Int) throws -> Int {
+        func coordinate(_ axis: String, limit: Int) throws -> (Int, Int64) {
           let item = try xml.one(parent.qualified(axis), in: parent)
           guard item.namespace == ns, let position = Int(item.text), (0..<limit).contains(position)
           else { throw invalid }
-          guard (axis == "row") == rows else { return position }
+          let off = try xml.one(parent.qualified(axis + "Off"), in: parent)
+          guard off.namespace == ns, let offset = Int64(off.text) else { throw invalid }
+          guard (axis == "row") == rows else { return (position, offset) }
           // A marker on the deleted line stays on its successor.
           let next =
             position + (position >= index - 1 && (delta > 0 || position >= index) ? delta : 0)
           guard next < limit else { throw invalid }
           if position != next { edits.append(.init(range: item.body, replacement: String(next))) }
-          return next
+          return (next, offset)
         }
         return (try coordinate("col", limit: 16384), try coordinate("row", limit: 1_048_576))
       }
