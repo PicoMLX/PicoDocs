@@ -74,6 +74,28 @@ extension GridShift {
         else { throw unsupported }
       }
     }
+    let selections = xml.all("selection")
+    guard selections.count <= 4 else { throw unsupported }
+    let selectedView = xml.all("sheetView").first
+    for selection in selections {
+      guard let view = selectedView, view.body.contains(selection.opening.lowerBound)
+      else { throw unsupported }
+      for key in ["activeCell", "sqref"] {
+        guard let ref = selection.attributes[key] else { continue }
+        guard ref.utf8.count <= 10, let cell = SpreadsheetCellAddress(reference: ref) else {
+          throw unsupported
+        }
+        var col = cell.column + 1
+        var row = Int(cell.row)
+        let value = rows ? row : col
+        if value > index || (value == index && delta > 0) {
+          if rows { row += delta } else { col += delta }
+          guard col <= 16384, row <= 1_048_576 else { throw unsupported }
+          changes.append(
+            try xml.attribute(key, XLSXExporter.columnName(col) + String(row), on: selection))
+        }
+      }
+    }
     let filters = xml.all("autoFilter")
     guard filters.count <= 1 else { throw unsupported }
     for filter in filters {
