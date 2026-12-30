@@ -56,3 +56,19 @@ struct WorksheetPlanningTests {
     #expect(throws: A.Failure.self) { try A.xlsx(ExcelFunctionTests().workbook([expression])) }
   }
 }
+
+extension WorksheetPlanningTests {
+  @Test func quotedSheetIsNotAFunction() throws {
+    let data = try A.xlsx(.init([
+      .init("LEN(", rows: [[.number(2), .text("Label")]]),
+      .init("Result", rows: [[.calculated("'LEN('!A1+1")]]),
+    ]))
+    let path = "xl/worksheets/sheet1.xml"
+    let rich = "<is><r><rPr><b/></rPr><t>Label</t></r></is>"
+    let input = try ChartGridTests().modify(data, path, #"<is><t xml:space="preserve">Label</t></is>"#, rich)
+    let output = try A.editFormulas(
+      [.init(sheet: "LEN(", cell: "A1", expected: .number(2), value: .number(4))], in: input)
+    #expect(try A.formulaTargets(in: output).last?.cached == 5)
+    #expect(try AuthoringTests.part(output, path).contains(rich))
+  }
+}

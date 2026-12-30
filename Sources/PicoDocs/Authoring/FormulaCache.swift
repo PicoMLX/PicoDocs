@@ -1,9 +1,12 @@
 import Foundation
 
+struct FormulaLabelsRequired: Error {}
+
 extension Authoring.Workbook {
-  func resolvingStoredFormulas(tables: TableReferences, uses1904: Bool) throws -> Self {
+  func resolvingStoredFormulas(tables: TableReferences, uses1904: Bool, labelsLoaded: Bool) throws -> Self {
     let cache = try FormulaCache(self, stored: true, tables: tables)
     cache.uses1904 = uses1904
+    cache.labelsLoaded = labelsLoaded
     return try cache.resolve()
   }
 
@@ -19,6 +22,7 @@ extension Authoring.Workbook {
 private final class FormulaCache {
   typealias Address = LocalFormula.Address
   typealias Failure = Authoring.Failure
+  fileprivate var labelsLoaded = true
   fileprivate var uses1904 = false
   private var book: Authoring.Workbook
   private let tables: TableReferences
@@ -104,6 +108,7 @@ private final class FormulaCache {
       let value = try self.cell(address)
       if case .empty = value { return "" }
       guard case .text(let text) = value else { throw Failure.unsupported("Use a literal text cell with LEN or FIND") }
+      guard self.labelsLoaded else { throw FormulaLabelsRequired() }
       self.sourceBudget -= text.utf8.count
       guard self.sourceBudget >= 0 else { throw Failure.limit("Formula processing exceeds 16 MB") }
       return text
