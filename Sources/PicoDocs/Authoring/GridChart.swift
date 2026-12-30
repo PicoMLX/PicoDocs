@@ -158,7 +158,7 @@ struct GridChart {
         if !changed { changed = Double(values[i].text) != n }
       }
       let point =
-        #"<\#(pt) idx="\#(i)"><\#(v)>\#(OOXMLPackageWriter.escape(value))</\#(v)></\#(pt)>"#
+        #"<\#(pt) idx="\#(i)"><\#(v)>\#(ChartWriter.escape(value))</\#(v)></\#(pt)>"#
       byteBudget -= point.utf8.count
       guard byteBudget >= 0 else { throw Authoring.Failure.limit("Chart caches exceed 16 MiB") }
       replacement += point
