@@ -5,6 +5,14 @@
   import Vision
   @testable import PicoDocs
 
+  extension LocalOCRFallback {
+    fileprivate init(primary: any OCRService, fallback: any OCRService, defaults: [String]? = nil) {
+      self.init(fallback: fallback, defaults: defaults) { image, options, _ in
+        try await primary.recognize(in: image, languages: options)
+      }
+    }
+  }
+
   struct LocalOCRFallbackTests {
     private actor Stub: OCRService {
       enum Outcome: Sendable {
@@ -36,7 +44,7 @@
     }
 
     @Test func preservesOptionsAndBlankSuccess() async throws {
-      let primary = Stub(.success(""), .failure(.operationFailed))
+      let primary = Stub(.success(""), .failure(.operationFailed), .failure(.operationFailed))
       let local = Stub(.success("مرحبا"))
       let ocr = LocalOCRFallback(primary: primary, fallback: local, defaults: ["en-US"])
       let scan = try image()
@@ -44,7 +52,7 @@
       #expect(first.source == .vision && first.text.isEmpty)
       let second = try await ocr.recognize(in: scan, languages: ["ar-SA"])
       #expect(second.source == .localFallback && second.markdown == "**مرحبا**")
-      #expect(await primary.languagesSeen == [["en-US"], ["ar-SA"]])
+      #expect(await primary.languagesSeen == [["en-US"], ["ar-SA"], ["ar-SA"]])
       #expect(await local.languagesSeen == [["ar-SA"]])
     }
 
@@ -65,9 +73,29 @@
       #expect(await local.languagesSeen.isEmpty)
     }
 
+    @Test(arguments: [VNErrorCode.outOfMemory, .invalidOption, .requestCancelled])
+    func cpuFailureCanBlockLocalInference(_ code: VNErrorCode) async throws {
+      let local = Stub(.success("unused"))
+      let service = LocalOCRFallback(fallback: local) { _, _, cpu in
+        throw NSError(domain: VNErrorDomain, code: (cpu ? code : .operationFailed).rawValue)
+      }
+      do {
+        _ = try await service.recognizeText(in: image(), languages: nil)
+        Issue.record("Unexpected recovery")
+      } catch {
+        if code == .requestCancelled {
+          #expect(error is CancellationError)
+        } else {
+          #expect((error as NSError).code == VNErrorCode.operationFailed.rawValue)
+        }
+      }
+      #expect(await local.languagesSeen.isEmpty)
+    }
+
     @Test func imageProvenance() async throws {
       let service = LocalOCRFallback(
-        primary: Stub(.failure(.internalError)), fallback: Stub(.success("Recovered")))
+        primary: Stub(.failure(.internalError), .failure(.internalError)),
+        fallback: Stub(.success("Recovered")))
       let result = try await ImageOCRConverter(ocr: service).convert(
         AuthoringTests.png, info: .init(filename: "a.png", detectedFormat: .image))
       #expect(result.sections.first?.metadata["extractionMethod"] == "local-fallback-ocr")
@@ -87,7 +115,9 @@
         }
         context.closePDF()
         let service = LocalOCRFallback(
-          primary: Stub(.success("First"), .failure(.operationFailed), .failure(.operationFailed)),
+          primary: Stub(
+            .success("First"), .failure(.operationFailed), .failure(.operationFailed),
+            .failure(.operationFailed), .failure(.operationFailed)),
           fallback: Stub(.failure(.internalError), .success("Third")))
         let output = try await PDFConverter(ocr: service).convert(
           bytes as Data, info: .init(filename: "scan.pdf", detectedFormat: .pdf))

@@ -126,9 +126,13 @@ public struct VisionOCRService: OCRService {
     /// overrides the instance configuration for this request.
     public func recognizeText(in image: CGImage, languages: [String]?) async throws -> String {
         try await Self.withCPUFallback { useCPU in
-            try await Self.runOffCooperativePool {
-                try recognizeLines(in: image, languages: languages, useCPU: useCPU).joined(separator: "\n")
-            }
+            try await recognizeOnce(in: image, languages: languages, useCPU: useCPU)
+        }
+    }
+
+    func recognizeOnce(in image: CGImage, languages: [String]?, useCPU: Bool) async throws -> String {
+        try await Self.runOffCooperativePool {
+            try recognizeLines(in: image, languages: languages, useCPU: useCPU).joined(separator: "\n")
         }
     }
 
@@ -150,8 +154,15 @@ public struct VisionOCRService: OCRService {
     /// with a new accurate request and handler, preserving the original diagnosis
     /// if CPU selection or recognition also fails.
     static func withCPUFallback(_ run: (Bool) async throws -> String) async throws -> String {
+        try await recovering(run, local: { throw $0 })
+    }
+
+    static func recovering<T>(
+        _ run: (Bool) async throws -> T,
+        local: (Error) async throws -> T
+    ) async throws -> T {
         try Task.checkCancellation()
-        let text: String
+        let text: T
         do {
             text = try await run(false)
         } catch {
@@ -163,7 +174,9 @@ public struct VisionOCRService: OCRService {
             } catch {
                 try Task.checkCancellation()
                 if isCancellation(error) { throw error }
-                throw first
+                // Both attempts must be eligible before loading another backend.
+                guard shouldRetry(error) else { throw first }
+                text = try await local(first)
             }
         }
         try Task.checkCancellation()
@@ -179,7 +192,7 @@ public struct VisionOCRService: OCRService {
     }
 
     static func shouldRetry(_ error: Error) -> Bool {
-        if isCancellation(error) { return false }
+        if error is PicoDocsError || isCancellation(error) { return false }
         let ns = error as NSError
         if ns.domain == VNErrorDomain {
             switch VNErrorCode(rawValue: ns.code) {
