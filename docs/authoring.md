@@ -66,3 +66,29 @@ Apple describes [Keynote X](https://support.apple.com/guide/keynote/tana0d19882a
 * **Experimental Keynote X** uses the v1.0 package with JSON and embedded resources. Use `Authoring.keyx` and `editKeyx`. Boxes, backgrounds, notes and PNG/JPEG resources use Keynote objects. Table cells are independent boxes. Use PPTX for charts and native tables. Editing targets a unique substring inside a single text or text-run string. Structural edits target simple decks. JSON is serialized again with unknown keys retained. Avoid complex navigation, builds and shared identifiers. Append uses the default theme and requires 960 × 540.
 * **Experimental legacy edits** are explicit. Use `KeynoteTextEditor(experimentalUnicode: true)` for isolated single-run labels and `PagesEditor.replacingSimpleBody` for a single-style, single-line body. These rewrite the relevant protobuf lengths and reject indexed runs away from zero. Existing strict APIs retain their original defaults. Previews are not regenerated. Use `NumbersCellEditor.replacingScalar` for simple v5 Boolean and date literals with blank legacy records. This was tested against synthetic storage, not an app-created fixture with those cell types. Keep originals.
 * **Unsupported** operations include creating .pages, .numbers or .key files, unrestricted body reflow, adding native Numbers tables and writing native Numbers formulas. Use DOCX, XLSX and PPTX. No file extension substitution or installed application is involved.
+
+## One entry point for a local model
+
+`Authoring.create(json:assets:)` decodes a Codable `Authoring.Request`. Supply one format and exactly one content field. The same API accepts Swift values. Use `Authoring.capabilities` to distinguish available creation, editing and experimental operations. The host owns file access. Supply bytes as an asset dictionary separately so model output never needs to contain base64. A standalone Markdown image such as `![Illustration](hero)` looks up the key `hero`. Use one per Markdown slide. No URL resolution is performed.
+
+```json
+{"format":"pptx","presentation":{"slides":[{"title":"Decision","layout":"comparison","rows":[["Metric","A","B"],["Cost","Low","High"]],"image":{"asset":"hero"}}]}}
+```
+
+```json
+{"format":"docx","markdown":"# Memo\n\nA short **recommendation**."}
+```
+
+```json
+{"format":"xlsx","workbook":{"sheets":[{"name":"Plan","rows":[[{"text":{"_0":"Units"}},{"text":{"_0":"Cost"}}],[{"number":{"_0":3}},{"formula":{"_0":"A2*5","cached":15,"format":"currency"}}]],"table":true}]}}
+```
+
+```json
+{"format":"pdf","document":{"header":"Planning","pageNumbers":true,"blocks":[{"heading":{"_0":"Plan","level":1}},{"paragraph":{"_0":"First paragraph."}},{"image":{"_0":"hero"}}]}}
+```
+
+Encode edits as `Authoring.Edit`, then call `Authoring.apply(_:to:assets:)` with the current file bytes. For example, `{"pptx":{"_0":{"move":{"slide":3,"to":1}}}}`. Legacy iWork operations use the individual editors described above. Capture `Authoring.Failure` for validation, unsupported content, resource limits or stale values. Existing editor, archive and cancellation errors can also propagate. Never treat edited archives as sanitized files. An unchanged part can include external relationships or active content.
+
+### Reproduce the examples on macOS
+
+Set `PICODOCS_SAMPLE_DIRECTORY` to an existing output directory and run `swift test --filter AuthoringExample`. This opt-in test writes six sample files and replaces same-named files in that directory. The test draws its own two illustration assets and round-trips each Swift request through JSON before calling the public API. Prices are illustrative. The .keyx variant omits the native chart slide. The library never writes to the sample directory itself.

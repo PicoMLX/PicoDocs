@@ -2,6 +2,13 @@
 
 A Swift package for importing and converting documents for Large Language Models (LLMs).
 
+## Offline creation and editing
+
+See [Authoring](docs/authoring.md) for the Swift and JSON APIs, local assets, slide layouts,
+reports, spreadsheets, searchable PDF and experimental Keynote X support. Use
+`Authoring.capabilities` for runtime discovery. The format table below describes the
+original converter and exporter APIs.
+
 ## Audience
 
 Designed for chat clients and LLM server applications that utilize Retrieval-Augmented Generation ([RAG](https://blogs.nvidia.com/blog/what-is-retrieval-augmented-generation/)).

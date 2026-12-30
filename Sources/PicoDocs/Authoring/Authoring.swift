@@ -140,11 +140,22 @@ public enum Authoring {
       try OfficeDocumentBlocks.validateInput(result)
       let split = try PPTXExporter.slides(from: result)
       self.init(
-        split.enumerated().map { index, slide in
-          Slide(
-            slide.title, layout: index == 0 ? .title : .text,
-            body: slide.body.map { ($0.ordered == nil ? "" : "• ") + $0.text }.joined(
-              separator: "\n"))
+        try split.enumerated().map { index, slide in
+          var image: Picture?
+          var lines: [String] = []
+          for paragraph in slide.body {
+            if let nodes = paragraph.inlines, nodes.count == 1,
+              case .image(_, let source) = nodes[0]
+            {
+              guard image == nil else { throw Failure.invalid("Use one image per Markdown slide") }
+              image = Picture(source, fit: .cover)
+            } else {
+              lines.append((paragraph.ordered == nil ? "" : "• ") + paragraph.text)
+            }
+          }
+          return Slide(
+            slide.title, layout: index == 0 ? .title : image == nil ? .text : .textImage,
+            body: lines.joined(separator: "\n"), image: image)
         }, theme: theme)
     }
   }

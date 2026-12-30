@@ -205,3 +205,37 @@ extension AuthoringTests {
     #expect(try PagesEditor().editableText(changed) == value)
   }
 }
+extension AuthoringTests {
+  @Test func requests() throws {
+    let bytes = Data(
+      #"{"format":"pptx","presentation":{"slides":[{"title":"안녕"}]}}"#.utf8)
+    let result = try A.create(json: bytes)
+    #expect(try PowerPointTextEditor().textRuns(in: result).first?.text == "안녕")
+    #expect(throws: A.Failure.self) { try A.create(json: Data("{}".utf8)) }
+    #expect(throws: A.Failure.self) { try A.create(.init(.pages, .markdown("Test"))) }
+    #expect(A.capabilities.contains { $0.format == .keyx && $0.create.isEmpty })
+  }
+  @Test func maliciousPackages() throws {
+    let original = try A.pptx(.init([.init("Hi")]))
+    var parts = try AuthoringParts(original)
+    parts.files["../evil"] = Data()
+    let bad = try parts.data()
+    #expect(throws: (any Error).self) { try AuthoringParts(bad) }
+    let entity = Data(#"<!DOCTYPE a [<!ENTITY x SYSTEM "file:///fake">]><a>&x;</a>"#.utf8)
+    #expect(throws: (any Error).self) { try PartXML(entity) }
+    #expect(throws: (any Error).self) { try AuthoringParts(original.dropLast(10)) }
+  }
+}
+extension AuthoringTests {
+  @Test func markdownAssets() throws {
+    let markdown = "# Coffee\n\n![Cup](photo)"
+    let assets: A.Assets = ["photo": .init(Self.png)]
+    let slide = try A.create(.init(.pptx, .markdown(markdown)), assets: assets)
+    #expect(try Self.part(slide, "ppt/slides/slide1.xml").contains("<p:pic>"))
+    let doc = try A.create(.init(.docx, .markdown(markdown)), assets: assets)
+    #expect(try Self.part(doc, "word/document.xml").contains("<w:drawing>"))
+    #expect(throws: A.Failure.self) {
+      try A.create(.init(.docx, .markdown("![Missing](https://example.org/photo)")))
+    }
+  }
+}
