@@ -38,3 +38,29 @@ struct OfficeQualityTests {
     #expect(report.findings.contains { $0.code == .missingRelationship })
   }
 }
+
+extension OfficeQualityTests {
+  @Test func worksheetPictures() throws {
+    let book = try A.xlsx(.init([.init("Data", rows: [[.text("A")]])]))
+    var parts = try AuthoringParts(book)
+    let drawing = #"""
+      <xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing">
+      <xdr:pic><xdr:nvPicPr><xdr:cNvPr id="5" name="Photo"/></xdr:nvPicPr></xdr:pic>
+      <xdr:pic><xdr:nvPicPr><xdr:cNvPr id="6" name="Logo" descr="Logo"/></xdr:nvPicPr></xdr:pic>
+      </xdr:wsDr>
+      """#
+    parts.files["xl/drawings/drawing1.xml"] = Data(drawing.utf8)
+    let report = try A.qualityReport(in: parts.data(), format: .xlsx)
+    #expect(report.findings.map(\.code) == [.missingAlt])
+  }
+
+  @Test func bandedTableContrast() throws {
+    let theme = A.Theme(ink: "000000", paper: "FFFFFF", accent: "221155", tint: "000000")
+    let deck = A.Presentation(
+      [.init("Sales", rows: [["Metric", "Value"], ["Count", "15"], ["Total", "20"]])], theme: theme)
+    let result = try A.createChecked(.init(.pptx, .presentation(deck)))
+    let contrast = result.report.findings.filter { $0.code == .lowContrast }
+    #expect(contrast.count == 2)
+    #expect(contrast.allSatisfy { $0.location.contains("row 2") })
+  }
+}
