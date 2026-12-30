@@ -136,3 +136,7 @@ Use `Authoring.create(.init(.pages, .markdown("# Results\n\nRevenue rose.")))` o
 Pages supports up to 10,000 paragraphs and 2 MB, built-in title and heading styles, body text, literal code and lists with text markers. Inline Markdown is projected to plain text. An empty Document creates a blank file. Use DOCX for rich inline styles, links, custom themes, headers, footers, page breaks, tables and images.
 
 The bundled Letter.iwaseed uses the [cupertino-files blank Pages document](https://github.com/den-frie-vilje/cupertino-files/tree/949c4bb2a95793c92a4e82c7dd1077d1a5abf446/data/blanks) at revision 949c4bb, with its MIT notice in NativeResources. The source file reports format version 14.4.1. Version stamps are not proof of application compatibility.
+
+Use `Authoring.numbers(workbook)` or a `numbers` request with one workbook or one Markdown table. A fresh table supports up to 256 rows, 64 columns and 4 MB of string data. Cells are editable native text, finite Decimal128 numbers, booleans or blanks. A sheet with `table: true` and two or more rows uses a header row. An empty workbook starts with one blank cell. Use XLSX for formulas, custom formatting, charts or multiple sheets.
+
+Grid.iwaseed is the [numbers-parser](https://github.com/masaccio/numbers-parser) 4.23.2 empty workbook (format version 14.1.1) with previews removed. Its license is included in NativeResources. No Python code is used at runtime.

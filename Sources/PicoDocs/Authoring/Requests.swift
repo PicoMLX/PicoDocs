@@ -37,8 +37,8 @@ extension Authoring {
       .init(
         .key, edit: ["equalLengthASCII"], experimental: ["nativeTemplate", "singleRunUnicode"]),
       .init(
-        .numbers, edit: ["number", "plainText"],
-        experimental: ["nativeTemplate", "date", "boolean"]),
+        .numbers, create: ["workbook", "markdown"], edit: ["number", "plainText"],
+        experimental: ["workbook", "markdown", "nativeTemplate", "date", "boolean"]),
     ]
     #if canImport(CoreGraphics) && canImport(CoreText) && canImport(ImageIO)
       var edits: [String] = []
@@ -75,6 +75,8 @@ extension Authoring {
     case (.pages, .document(let doc)): return try pages(doc)
     case (.pages, .markdown(let value)): return try pages(.init(markdown: value))
     case (.docx, .document(let doc)): return try docx(doc, assets: assets)
+    case (.numbers, .workbook(let book)): return try numbers(book)
+    case (.numbers, .markdown(let value)): return try numbers(.init(markdown: value))
     case (.xlsx, .workbook(let book)): return try xlsx(book)
     case (.pptx, .presentation(let deck)): return try pptx(deck, assets: assets)
     case (.keyx, .presentation(let deck)): return try keyx(deck, assets: assets)
