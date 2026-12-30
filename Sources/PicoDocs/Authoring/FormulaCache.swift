@@ -100,6 +100,14 @@ private final class FormulaCache {
       return try lookup(target, aggregate)
     }
     parser.uses1904 = uses1904
+    parser.textAt = { address in
+      let value = try self.cell(address)
+      if case .empty = value { return "" }
+      guard case .text(let text) = value else { throw Failure.unsupported("Use a literal text cell with LEN or FIND") }
+      self.sourceBudget -= text.utf8.count
+      guard self.sourceBudget >= 0 else { throw Failure.limit("Formula processing exceeds 16 MB") }
+      return text
+    }
     return parser
   }
 

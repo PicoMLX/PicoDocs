@@ -407,3 +407,17 @@ For PPTX plots, name the first series with `firstSeries` and supply up to five
 with one-based series and point positions. The editor verifies numeric caches
 against the unshared embedded workbook. The original `chartValue` targets
 single series only. PDF and Keynote X reject multi-series plots.
+
+### Excel planning
+
+Use SUMIFS, COUNTIFS and AVERAGEIFS with up to 16 same-size numeric
+criteria ranges. XLOOKUP accepts an optional literal numeric fallback, exact
+match mode 0 and search direction 1 or -1. LEN and case-sensitive FIND use
+literal strings or plain text cells and count UTF-16 units. Formula results
+stay numeric. The same parser handles creation, recalculation and A1 shifts.
+
+Use `Workbook.applying` for adding sheets or moving, renaming and removing
+them before formulas. These operations work on the Swift model. For XLSX,
+`Sheet.rules` supports decimal input validation and emphasizing cells above
+a threshold using the theme accent. Rules start below the header. Apply
+rules after grid edits. Grid edits reject unsupported reference-bearing rules.

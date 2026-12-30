@@ -11,7 +11,7 @@ extension Authoring {
     let sheet = workbook.sheets.first ?? Sheet("Sheet 1", rows: [])
     try checkText(sheet.name, limit: 256)
     guard !sheet.name.isEmpty, sheet.name.rangeOfCharacter(from: .newlines) == nil,
-      sheet.chart == nil, sheet.filter != true, sheet.frozenHeader != true,
+      sheet.chart == nil, sheet.rules?.isEmpty != false, sheet.filter != true, sheet.frozenHeader != true,
       sheet.widths == nil, sheet.rowHeight == nil
     else {
       throw Failure.unsupported(

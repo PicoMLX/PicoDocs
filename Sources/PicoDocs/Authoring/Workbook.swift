@@ -33,10 +33,11 @@ extension Authoring {
     public var widths: [Double]?
     public var rowHeight: Double?
     public var frozenHeader, table, filter: Bool?
+    public var rules: [ColumnRule]?
     public var chart: Chart?
     public init(
       _ name: String, rows: [[Cell]], widths: [Double]? = nil, rowHeight: Double? = nil,
-      frozenHeader: Bool? = nil, table: Bool? = nil, filter: Bool? = nil, chart: Chart? = nil
+      frozenHeader: Bool? = nil, table: Bool? = nil, filter: Bool? = nil, chart: Chart? = nil, rules: [ColumnRule]? = nil
     ) {
       self.name = name
       self.rows = rows
@@ -45,6 +46,7 @@ extension Authoring {
       self.frozenHeader = frozenHeader
       self.table = table
       self.filter = filter
+      self.rules = rules
       self.chart = chart
     }
   }
@@ -81,6 +83,7 @@ extension Authoring {
 extension Authoring.Sheet {
   /// Structural edits operate before serialization. Refuse to leave stale formula references.
   public func applying(_ edit: Authoring.GridEdit) throws -> Self {
+    guard rules?.isEmpty != false else { throw Authoring.Failure.unsupported("Apply column rules after grid changes") }
     guard let first = rows.first, !first.isEmpty, rows.allSatisfy({ $0.count == first.count }),
       rows.allSatisfy({ row in
         !row.contains {
