@@ -122,9 +122,13 @@ extension XLSXCellEditor {
       uniqueKeysWithValues: (grid.rows[adjacentRow]?.cells ?? []).map { ($0.column, $0.element) })
     var firstRow = newHeight
     var firstColumn = newWidth
+    var lastRow = 0
+    var lastColumn = 0
     func include(_ row: Int, _ column: Int) {
       firstRow = min(firstRow, row)
       firstColumn = min(firstColumn, column)
+      lastRow = max(lastRow, row)
+      lastColumn = max(lastColumn, column)
     }
     var budget = 8_000_000
     func literal(_ cell: Authoring.Cell, _ column: Int, _ row: Int) throws -> String {
@@ -164,6 +168,7 @@ extension XLSXCellEditor {
       }
     }
     if rowChange && insert {
+      lastRow = index
       let point = grid.insertionPoint(before: index)
       let content = try values.enumerated().map { try literal($0.element, $0.offset + 1, index) }
         .joined()
@@ -197,6 +202,7 @@ extension XLSXCellEditor {
         changes.append(try xml.attribute("spans", "1:\(newWidth)", on: row))
       }
       let updatedRow = r + (rowChange && r >= index ? delta : 0)
+      if !removeRow { lastRow = max(lastRow, updatedRow) }
       if removeRow {
         changes.append(.init(range: row.range, replacement: ""))
       } else if updatedRow != r {
@@ -232,12 +238,18 @@ extension XLSXCellEditor {
       }
     }
     flush(before: grid.body.body.upperBound)
+    let ref =
+      XLSXExporter.columnName(firstColumn) + String(firstRow) + ":"
+      + XLSXExporter.columnName(newWidth) + String(newHeight)
     if let dimension = grid.dimension {
-      changes.append(
-        try xml.attribute(
-          "ref",
-          XLSXExporter.columnName(firstColumn) + String(firstRow) + ":"
-            + XLSXExporter.columnName(newWidth) + String(newHeight), on: dimension))
+      changes.append(try xml.attribute("ref", ref, on: dimension))
+    } else if lastColumn < newWidth || lastRow < newHeight {
+      // The next edit must be able to recover bounds even if the last cell disappeared.
+      let worksheet = try xml.one("worksheet")
+      let properties = xml.all("sheetPr")
+      let point = properties.first?.range.upperBound ?? worksheet.opening.upperBound
+      guard properties.count <= 1, point <= grid.body.opening.lowerBound else { throw unsupported }
+      changes.append(.init(range: point..<point, replacement: "<dimension ref=\"\(ref)\"/>"))
     }
     try parts.patch(part, changes)
     try strings.finish(&parts)

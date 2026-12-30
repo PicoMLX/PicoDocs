@@ -56,11 +56,13 @@ struct SparseGridTests {
     #expect(try A.formulaTargets(in: deleted).last?.cached == 5)
   }
 
-  @Test(arguments: [true, false])
-  func restoreLastCell(removingRow: Bool) throws {
+  @Test(arguments: [true, false], [true, false])
+  func restoreLastCell(removingRow: Bool, declared: Bool) throws {
     let input = try A.xlsx(.init([.init("Sales", rows: [[], [.empty, .number(9)]])]))
-    let source = try fixture.modify(
-      input, fixture.sheet, "<sheetData>", #"<dimension ref="B2:B2"/><sheetData>"#)
+    let source =
+      declared
+      ? try fixture.modify(
+        input, fixture.sheet, "<sheetData>", #"<dimension ref="B2:B2"/><sheetData>"#) : input
     let removed = try fixture.change(
       source, removingRow ? .removeRow(2) : .removeColumn(2), on: "Sales")
     #expect(try cells(removed).isEmpty)
@@ -69,6 +71,16 @@ struct SparseGridTests {
       removed, removingRow ? .insertRow(2, values) : .insertColumn(2, values), on: "Sales")
     #expect(try cells(restored) == ["B2"])
     #expect(try A.formulaTargets(in: restored).first?.cached == 9)
+  }
+
+  @Test func preserveEmptyTrailingColumn() throws {
+    let input = try A.xlsx(.init([.init("Sales", rows: [[], [.empty, .number(9)]])]))
+    let source = try fixture.modify(input, fixture.sheet, "<sheetData>", "<sheetPr/><sheetData>")
+    let blank = try fixture.change(source, .insertColumn(3, [.empty, .empty]), on: "Sales")
+    let xml = try AuthoringTests.part(blank, fixture.sheet)
+    #expect(xml.contains(#"<sheetPr/><dimension ref="B2:C2"/><sheetData>"#))
+    let next = try fixture.change(blank, .insertColumn(4, [.empty, .number(5)]), on: "Sales")
+    #expect(try cells(next) == ["B2", "D2"])
   }
 
   @Test func emptySheetData() throws {
