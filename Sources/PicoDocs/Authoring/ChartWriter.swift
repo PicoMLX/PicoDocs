@@ -120,9 +120,21 @@ struct ChartWriter {
 extension Authoring {
   public struct Plot: Codable, Sendable {
     public var title: String
+    public struct Series: Codable, Sendable {
+      public var name: String
+      public var values: [Double]
+      public init(_ name: String, values: [Double]) {
+        self.name = name
+        self.values = values
+      }
+    }
+    public var firstSeries: String?
+    public var additional: [Series]?
     public var labels: [String]
     public var values: [Double]
-    public init(_ title: String, labels: [String], values: [Double]) {
+    public init(_ title: String, labels: [String], values: [Double], firstSeries: String? = nil, additional: [Series]? = nil) {
+      self.firstSeries = firstSeries
+      self.additional = additional
       self.title = title
       self.labels = labels
       self.values = values
@@ -131,10 +143,17 @@ extension Authoring {
       guard labels.count == values.count, labels.count <= 100 else {
         throw Failure.invalid("Match each chart label to a value, up to 100")
       }
-      let rows: [[Cell]] =
-        [[.text("Category"), .text("Value")]]
-        + zip(labels, values).map { [.text($0), .number($1)] }
-      return try ChartWriter(.init("Series", rows: rows), chart: .init(title), theme: theme)
+      let more = additional ?? []
+      guard more.count <= 5, more.allSatisfy({ $0.values.count == labels.count }) else {
+        throw Failure.invalid("Use up to six equal-length series")
+      }
+      let series = [Series(firstSeries ?? "Value", values: values)] + more
+      var rows: [[Cell]] = [[.text("Category")] + series.map { .text($0.name) }]
+      for i in labels.indices {
+        rows.append([.text(labels[i])] + series.map { .number($0.values[i]) })
+      }
+      let chart = Chart(title, additionalValues: more.indices.map { $0 + 3 })
+      return try ChartWriter(.init("Series", rows: rows), chart: chart, theme: theme)
     }
   }
 }

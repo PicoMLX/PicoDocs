@@ -36,6 +36,9 @@ extension Authoring.EditPlan {
         .replacePicture(slide: 1, number: 1, asset: "logo"),
         .cell(slide: 1, table: 1, row: 2, column: 1, expected: "A", value: "B"),
         .masterFooter(expected: "Draft", text: "Final"),
+        .design(slide: 1, shape: 2, expected: "Title", style: .init(size: 30, color: "162E51")),
+        .background(slide: 1, color: "FFFFFF"),
+        .seriesValue(slide: 1, series: 2, point: 1, expected: 10, value: 12),
         .chartValue(slide: 1, point: 1, expected: 10, value: 12),
       ]
       return try steps(slides)

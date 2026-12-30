@@ -33,7 +33,7 @@ extension Authoring {
         .pptx, create: ["presentation", "markdown"],
         edit: [
           "office", "replace", "move", "duplicate", "remove", "append", "picture", "replacePicture", "cell",
-          "notes", "masterFooter", "chartValue",
+          "notes", "masterFooter", "chartValue", "seriesValue", "design", "background",
         ], inspect: ["slideText"]),
       .init(
         .keyx, create: ["presentation", "markdown"],

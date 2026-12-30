@@ -11,6 +11,9 @@ extension Authoring {
     case picture(slide: Int, image: Picture)
     case replacePicture(slide: Int, number: Int, asset: String)
     case cell(slide: Int, table: Int, row: Int, column: Int, expected: String, value: String)
+    case design(slide: Int, shape: UInt32, expected: String, style: SlideStyle)
+    case background(slide: Int, color: String)
+    case seriesValue(slide: Int, series: Int, point: Int, expected: Double, value: Double)
     case chartValue(slide: Int, point: Int, expected: Double, value: Double)
     case masterFooter(expected: String, text: String)
     case notes(slide: Int, text: String)
@@ -87,6 +90,18 @@ extension PowerPointTextEditor {
     else { throw EditError.unsupportedPresentation }
     switch edit {
     case .replace: throw EditError.staleRun
+    case .design(let index, let id, let expected, let style):
+      if style.frame != nil {
+        let size = try presentation.one("p:sldSz")
+        guard size.attributes["cx"] == "12192000", size.attributes["cy"] == "6858000" else {
+          throw Authoring.Failure.unsupported("Shape positioning requires a widescreen presentation")
+        }
+      }
+      try parts.design(at(index).path, id: id, expected: expected, style: style)
+    case .background(let index, let color):
+      try parts.setBackground(at(index).path, color: color)
+    case .seriesValue(let index, let number, let point, let old, let value):
+      try parts.chartPoint(at(index).path, seriesNumber: number, point: point, expected: old, value: value)
     case .chartValue(let index, let point, let old, let value):
       try parts.chartPoint(at(index).path, point: point, expected: old, value: value)
     case .masterFooter(let expected, let text):

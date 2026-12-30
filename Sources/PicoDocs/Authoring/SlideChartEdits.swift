@@ -1,8 +1,10 @@
 import Foundation
 
 extension AuthoringParts {
-  /// Edit a single-series PicoDocs plot, verifying both representations before mutation.
-  mutating func chartPoint(_ slide: String, point: Int, expected: Double, value: Double) throws {
+  /// Edit a PicoDocs plot, verifying both representations before mutation.
+  mutating func chartPoint(
+    _ slide: String, seriesNumber: Int? = nil, point: Int, expected: Double, value: Double
+  ) throws {
     let invalid = Failure.unsupported(
       "Use a single, unshared column chart with a local Series workbook")
     guard value.isFinite, expected.isFinite, (1...100).contains(point) else {
@@ -39,32 +41,57 @@ extension AuthoringParts {
         if resolved == path || resolved == book { links += 1 }
       }
     }
-    let series = try chart.one("c:ser")
-    let ref = try chart.one("c:numRef", in: chart.one("c:val", in: series))
-    let cache = try chart.one("c:numCache", in: ref)
-    let points = chart.all("c:pt", in: cache)
-    guard links == 2, chart.all("c:barChart").count == 1,
-      chart.all("c:f").count == 2, chart.all("c:extLst").isEmpty,
-      (1...100).contains(points.count), point <= points.count,
-      try chart.one("c:ptCount", in: cache).attributes["val"] == String(points.count),
-      try chart.one("c:f", in: ref).text == "'Series'!$B$2:$B$\(points.count+1)",
-      try chart.one("c:f", in: chart.one("c:cat", in: series)).text
-        == "'Series'!$A$2:$A$\(points.count+1)"
+    let series = chart.all("c:ser", in: try chart.one("c:barChart"))
+    let selected = seriesNumber ?? 1
+    guard links == 2, (1...6).contains(series.count), selected > 0, selected <= series.count,
+      series.count == 1 || seriesNumber != nil,
+      chart.all("c:ser").count == series.count,
+      chart.all("c:f").count == (series.count == 1 ? 2 : 3 * series.count),
+      chart.all("c:extLst").isEmpty, chart.elements.count <= 6000
     else { throw invalid }
     let inputs = try Authoring.formulaTargets(in: data)
-    guard inputs.count == points.count else { throw invalid }
-    for (i, item) in points.enumerated() {
-      guard item.attributes["idx"] == String(i), inputs[i].sheet == "Series",
-        inputs[i].cell == "B\(i+2)",
-        case .number(let n) = inputs[i].content, try Double(chart.one("c:v", in: item).text) == n
+    var cells: [String: Double] = [:]
+    for input in inputs {
+      guard input.sheet == "Series", case .number(let n) = input.content,
+        cells.updateValue(n, forKey: input.cell) == nil
       else { throw invalid }
     }
-    let original = try chart.one("c:v", in: points[point - 1])
+    var target: PartXML.Element?
+    for (index, item) in series.enumerated() {
+      let column = XLSXExporter.columnName(index + 2)
+      let ref = try chart.one("c:numRef", in: chart.one("c:val", in: item))
+      let cache = try chart.one("c:numCache", in: ref)
+      let points = chart.all("c:pt", in: cache)
+      let values = chart.all("c:v", in: cache)
+      guard (1...100).contains(points.count), point <= points.count, values.count == points.count,
+        points.count * series.count == cells.count,
+        try chart.one("c:idx", in: item).attributes["val"] == String(index),
+        try chart.one("c:order", in: item).attributes["val"] == String(index),
+        try chart.one("c:ptCount", in: cache).attributes["val"] == String(points.count),
+        try chart.one("c:f", in: ref).text == "'Series'!$\(column)$2:$\(column)$\(points.count+1)",
+        try chart.one("c:f", in: chart.one("c:cat", in: item)).text
+          == "'Series'!$A$2:$A$\(points.count+1)"
+      else { throw invalid }
+      if series.count > 1 {
+        guard try chart.one("c:f", in: chart.one("c:tx", in: item)).text == "'Series'!$\(column)$1"
+        else { throw invalid }
+      }
+      for (i, value) in values.enumerated() {
+        guard points[i].attributes["idx"] == String(i),
+          points[i].body.contains(value.opening.lowerBound),
+          let number = Double(value.text), cells["\(column)\(i+2)"] == number
+        else { throw invalid }
+      }
+      if index + 1 == selected { target = values[point - 1] }
+    }
+    guard let original = target else { throw invalid }
+    let column = XLSXExporter.columnName(selected + 1)
     guard Double(original.text) == expected else { throw Failure.stale("Refresh the chart values") }
     let updated = try Authoring.editFormulas(
       [
         .init(
-          sheet: "Series", cell: "B\(point+1)", expected: .number(expected), value: .number(value))
+          sheet: "Series", cell: "\(column)\(point+1)", expected: .number(expected),
+          value: .number(value))
       ], in: data)
     try patch(path, [.init(range: original.body, replacement: String(value))])
     files[book] = updated

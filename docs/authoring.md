@@ -393,3 +393,17 @@ names share a value. Add numeric or formula fields explicitly. Pass the original
 bytes and JSON such as `{"client":{"text":"Northwind"}}` to
 `render(from:json:assets:)`. Images use caller asset keys. Templates support
 up to 32 locations and 16 MiB, with the existing cumulative edit budget.
+
+### Slide design edits
+
+Use the shape ID from slide inspection and its full text (paragraphs separated
+by LF) for `design`. Supply a subset of frame, size in points, font, bold, text
+color and fill. This targets ungrouped shapes with explicit properties. Position
+uses the standard 960 × 540 canvas. The `background` operation sets an inherited
+or explicit RGB background. Unsupported styles fail before a package is returned.
+
+For PPTX plots, name the first series with `firstSeries` and supply up to five
+`additional` series, each with a name and equally many values. Use `seriesValue`
+with one-based series and point positions. The editor verifies numeric caches
+against the unshared embedded workbook. The original `chartValue` targets
+single series only. PDF and Keynote X reject multi-series plots.
