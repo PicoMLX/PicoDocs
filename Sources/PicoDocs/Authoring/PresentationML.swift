@@ -2,14 +2,18 @@ import Foundation
 
 extension Authoring {
   public static func pptx(_ deck: Presentation, assets: Assets = [:]) throws -> Data {
+    try powerPoint(deck, assets: assets)
+  }
+  static func powerPoint(_ deck: Presentation, assets: Assets, master: PowerPointMaster? = nil, template: Bool = false) throws -> Data {
     let pages = try canvases(deck, assets)
+    let design = try master.map { try OfficeMaster($0, deck: deck, assets: assets, template: template) }
     let slides = pages.map { page in
       PPTXExporter.Slide(
         title: "", body: [],
         notes: page.notes.map { $0.components(separatedBy: "\n").map { .init(text: $0) } },
         canvas: page)
     }
-    return try PPTXExporter.package(slides, result: ConverterResult(sections: []))
+    return try PPTXExporter.package(slides, result: ConverterResult(sections: []), master: design)
   }
   static func solid(_ color: String) -> String {
     "<a:solidFill><a:srgbClr val=\"\(color)\"/></a:solidFill>"
@@ -46,7 +50,7 @@ extension Authoring.Canvas {
   }
   // The same item index is used for the shape and its slide-local relationship.
   static func pictureLink(_ index: Int) -> String { "picture\(index)" }
-  func xml() -> String {
+  func xml(layout: OfficeMaster.Layout? = nil, inheritBackground: Bool = false) -> String {
     var body = ""
     for (index, item) in items.enumerated() {
       let id = index + 2
@@ -54,9 +58,12 @@ extension Authoring.Canvas {
       case .picture(let media, let placement):
         body += Authoring.pictureXML(media, placement, id: id, link: Self.pictureLink(index))
       case .box(let f, let fill, let text, let font, let size, let color, let bold):
+        if layout?.artwork(index) == true { continue }
+        let marker = layout?.placeholder(index) ?? ""
+        let transform = marker.isEmpty ? "<a:xfrm>\(f.transform)</a:xfrm>" : ""
         body += """
-          <p:sp><p:nvSpPr><p:cNvPr id="\(id)" name="\(bold ? "Heading":"Shape") \(id)"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-          <p:spPr><a:xfrm>\(f.transform)</a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>\(fill.map(Authoring.solid) ?? "<a:noFill/>")<a:ln><a:noFill/></a:ln></p:spPr>
+          <p:sp><p:nvSpPr><p:cNvPr id="\(id)" name="\(bold ? "Heading":"Shape") \(id)"/><p:cNvSpPr/><p:nvPr>\(marker)</p:nvPr></p:nvSpPr>
+          <p:spPr>\(transform)<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>\(fill.map(Authoring.solid) ?? "<a:noFill/>")<a:ln><a:noFill/></a:ln></p:spPr>
           """
         if !text.isEmpty {
           body +=
@@ -88,9 +95,10 @@ extension Authoring.Canvas {
         body += "</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"
       }
     }
+    let bg = inheritBackground ? "" : "<p:bg><p:bgPr>\(Authoring.solid(background))<a:effectLst/></p:bgPr></p:bg>"
     return OOXMLPackageWriter.xmlDeclaration + """
       <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-      <p:cSld><p:bg><p:bgPr>\(Authoring.solid(background))<a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
+      <p:cSld>\(bg)<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
       \(body)</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>
       """
   }

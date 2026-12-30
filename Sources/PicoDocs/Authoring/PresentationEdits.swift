@@ -11,6 +11,7 @@ extension Authoring {
     case picture(slide: Int, image: Picture)
     case replacePicture(slide: Int, number: Int, asset: String)
     case cell(slide: Int, table: Int, row: Int, column: Int, expected: String, value: String)
+    case masterFooter(expected: String, text: String)
     case notes(slide: Int, text: String)
   }
 }
@@ -85,6 +86,17 @@ extension PowerPointTextEditor {
     else { throw EditError.unsupportedPresentation }
     switch edit {
     case .replace: throw EditError.staleRun
+    case .masterFooter(let expected, let text):
+      try OfficeMaster.validateFooter(text)
+      let path = "ppt/slideMasters/slideMaster1.xml"
+      let master = try parts.xml(path)
+      let marker = master.all("p:cNvPr").filter { $0.attributes["name"] == "PicoDocs footer" }
+      guard marker.count == 1, let tag = marker.first,
+        let shape = master.all("p:sp").first(where: { $0.body.contains(tag.opening.lowerBound) })
+      else { throw Authoring.Failure.unsupported("Expected a PicoDocs master footer") }
+      let value = try master.one("a:t",in:shape)
+      guard !value.selfClosing, value.text.utf8.elementsEqual(expected.utf8) else { throw EditError.staleRun }
+      try parts.patch(path,[.init(range:value.body,replacement:OOXMLPackageWriter.escape(text))])
     case .move(let index, let destination):
       _ = try at(index)
       _ = try at(destination)
@@ -146,8 +158,17 @@ extension PowerPointTextEditor {
       guard layout.count == 1, layout[0].attributes["TargetMode"] != "External",
         let target = layout[0].attributes["Target"]
       else { throw EditError.unsupportedPresentation }
+      // An appended canvas already carries its artwork. Do not inherit the
+      // first slide's title rule or column panels from a generated master.
+      let blank = "ppt/slideLayouts/slideLayout1.xml"
+      var destination = target
+      if parts.files[blank] != nil, parts.files["ppt/slideMasters/slideMaster1.xml"] != nil,
+        try parts.xml(blank).all("p:sldLayout").first?.attributes["type"] == "blank",
+        try parts.xml("ppt/slideMasters/slideMaster1.xml").all("p:sldLayoutId").map({ $0.attributes["r:id"] ?? "" }) == ["rId1","layout2","layout3","layout4","layout5"] {
+        destination = "../slideLayouts/slideLayout1.xml"
+      }
       parts.files[Self.rels(path)] = Data(
-        AuthoringParts.relationships(AuthoringParts.link("layout", "slideLayout", target)).utf8)
+        AuthoringParts.relationships(AuthoringParts.link("layout", "slideLayout", destination)).utf8)
       for (index, item) in page.items.enumerated() {
         if case .picture(let media, _) = item { try parts.attach(media, path, Authoring.Canvas.pictureLink(index)) }
       }

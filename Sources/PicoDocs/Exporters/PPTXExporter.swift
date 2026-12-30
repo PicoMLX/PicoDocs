@@ -41,7 +41,7 @@ public struct PPTXExporter: DocumentExporter {
         return try Self.package(slides, result: result)
     }
 
-    static func package(_ slides: [Slide], result: ConverterResult) throws -> Data {
+    static func package(_ slides: [Slide], result: ConverterResult, master: OfficeMaster? = nil) throws -> Data {
         let styled = slides.first?.canvas
         let count = max(slides.count, 1)
         let effectiveSlides = slides.isEmpty ? [Slide(title: "", body: [])] : slides
@@ -69,10 +69,33 @@ public struct PPTXExporter: DocumentExporter {
         try addXML("_rels/.rels", OOXMLPackageWriter.withCoreRelationship(Self.rootRels))
         try addXML("ppt/presentation.xml", Self.presentationXML(slideCount: count, notesMaster: hasNotes, wide: styled != nil))
         try addXML("ppt/_rels/presentation.xml.rels", Self.presentationRels(slideCount: count, notesMaster: hasNotes))
-        try addXML("ppt/slideMasters/slideMaster1.xml", PPTXTemplates.slideMaster)
-        try addXML("ppt/slideMasters/_rels/slideMaster1.xml.rels", PPTXTemplates.slideMasterRels)
-        try addXML("ppt/slideLayouts/slideLayout1.xml", PPTXTemplates.slideLayout)
-        try addXML("ppt/slideLayouts/_rels/slideLayout1.xml.rels", PPTXTemplates.slideLayoutRels)
+        try addXML("ppt/slideMasters/slideMaster1.xml", master?.xml ?? PPTXTemplates.slideMaster)
+        try addXML("ppt/slideMasters/_rels/slideMaster1.xml.rels", master?.relationships ?? PPTXTemplates.slideMasterRels)
+        if let master, let styled {
+            if master.template {
+                types = types.replacingOccurrences(of: "presentationml.presentation.main+xml", with: "presentationml.template.main+xml")
+            }
+            if let logo = master.logo {
+                try packageBudget.reserveRelationship(id: "logo", suffix: "image", target: "../media/" + logo.name)
+                try pkg.addData("ppt/media/" + logo.name, logo.asset.data)
+                written.insert(logo.name)
+            }
+            for variant in OfficeMaster.Layout.allCases {
+                let n = variant.rawValue
+                let path = "ppt/slideLayouts/slideLayout\(n).xml"
+                if n > 1 {
+                    try packageBudget.reserveRelationship(id: "layout\(n)", suffix: "slideLayout", target: "../slideLayouts/slideLayout\(n).xml")
+                    try packageBudget.reserveRelationship(id: "rId1", suffix: "slideMaster", target: "../slideMasters/slideMaster1.xml")
+                    let declaration = #"<Override PartName="/\#(path)" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>"#
+                    types = types.replacingOccurrences(of: "</Types>", with: declaration + "</Types>")
+                }
+                try addXML(path, variant.xml(theme: styled.theme))
+                try addXML("ppt/slideLayouts/_rels/slideLayout\(n).xml.rels", PPTXTemplates.slideLayoutRels)
+            }
+        } else {
+            try addXML("ppt/slideLayouts/slideLayout1.xml", PPTXTemplates.slideLayout)
+            try addXML("ppt/slideLayouts/_rels/slideLayout1.xml.rels", PPTXTemplates.slideLayoutRels)
+        }
         try addXML("ppt/theme/theme1.xml", styled?.officeTheme ?? PPTXTemplates.theme)
         if hasNotes {
             // PowerPoint expects a notes master whenever notes slides exist.
@@ -82,8 +105,9 @@ public struct PPTXExporter: DocumentExporter {
         }
         for (i, slide) in effectiveSlides.enumerated() {
             try Task.checkCancellation()
+            let layout = master?.layouts[i]
             var relationships = SlideRelationships(packageBudget: packageBudget)
-            try addXML("ppt/slides/slide\(i + 1).xml", try slide.canvas?.xml() ?? Self.slideXML(slide, fragmentSlides: fragmentSlides, relationships: &relationships))
+            try addXML("ppt/slides/slide\(i + 1).xml", try slide.canvas?.xml(layout: layout, inheritBackground: master?.inheritBackground[i] == true) ?? Self.slideXML(slide, fragmentSlides: fragmentSlides, relationships: &relationships))
             var extraRels = relationships.xml
             for (index, item) in (slide.canvas?.items ?? []).enumerated() {
                 if case let .chart(_, plot) = item {
@@ -108,7 +132,7 @@ public struct PPTXExporter: DocumentExporter {
                 try addXML("ppt/notesSlides/_rels/notesSlide\(number).xml.rels", noteRels)
                 extraRels += "<Relationship Id=\"notes\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"../notesSlides/notesSlide\(number).xml\"/>"
             }
-            let rels = PPTXTemplates.slideRels.replacingOccurrences(of: "</Relationships>", with: extraRels + "</Relationships>")
+            let rels = PPTXTemplates.slideRels.replacingOccurrences(of: "slideLayout1.xml", with: "slideLayout\(layout?.rawValue ?? 1).xml").replacingOccurrences(of: "</Relationships>", with: extraRels + "</Relationships>")
             try addXML("ppt/slides/_rels/slide\(i + 1).xml.rels", rels)
         }
         try addXML("[Content_Types].xml", OOXMLPackageWriter.withCoreContentType(types))
