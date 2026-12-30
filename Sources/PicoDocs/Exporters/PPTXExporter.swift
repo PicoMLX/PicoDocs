@@ -38,6 +38,11 @@ public struct PPTXExporter: DocumentExporter {
         guard slides.allSatisfy({ ($0.body + ($0.notes ?? [])).allSatisfy { $0.level <= 8 } }) else {
             throw ExporterError.serializationFailed("PPTX supports at most nine native list levels")
         }
+        return try Self.package(slides, result: result)
+    }
+
+    static func package(_ slides: [Slide], result: ConverterResult) throws -> Data {
+        let styled = slides.first?.canvas
         let count = max(slides.count, 1)
         let effectiveSlides = slides.isEmpty ? [Slide(title: "", body: [])] : slides
         let noteSlideIDs = Set(effectiveSlides.indices.filter { effectiveSlides[$0].notes != nil }.map { $0 + 1 })
@@ -57,26 +62,38 @@ public struct PPTXExporter: DocumentExporter {
             try pkg.addXML(path, xml)
         }
         let hasNotes = !noteSlideIDs.isEmpty
-        try addXML("[Content_Types].xml", OOXMLPackageWriter.withCoreContentType(Self.contentTypes(slideCount: count, noteSlideIDs: noteSlideIDs)))
+        var written = Set<String>()
+        let defaults = styled == nil ? "" : #"<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>"#
+        let types = Self.contentTypes(slideCount: count, noteSlideIDs: noteSlideIDs, defaults: defaults)
+        try addXML("[Content_Types].xml", OOXMLPackageWriter.withCoreContentType(types))
         try addXML("_rels/.rels", OOXMLPackageWriter.withCoreRelationship(Self.rootRels))
-        try addXML("ppt/presentation.xml", Self.presentationXML(slideCount: count, notesMaster: hasNotes))
+        try addXML("ppt/presentation.xml", Self.presentationXML(slideCount: count, notesMaster: hasNotes, wide: styled != nil))
         try addXML("ppt/_rels/presentation.xml.rels", Self.presentationRels(slideCount: count, notesMaster: hasNotes))
         try addXML("ppt/slideMasters/slideMaster1.xml", PPTXTemplates.slideMaster)
         try addXML("ppt/slideMasters/_rels/slideMaster1.xml.rels", PPTXTemplates.slideMasterRels)
         try addXML("ppt/slideLayouts/slideLayout1.xml", PPTXTemplates.slideLayout)
         try addXML("ppt/slideLayouts/_rels/slideLayout1.xml.rels", PPTXTemplates.slideLayoutRels)
-        try addXML("ppt/theme/theme1.xml", PPTXTemplates.theme)
+        try addXML("ppt/theme/theme1.xml", styled?.officeTheme ?? PPTXTemplates.theme)
         if hasNotes {
             // PowerPoint expects a notes master whenever notes slides exist.
             try addXML("ppt/notesMasters/notesMaster1.xml", PPTXTemplates.notesMaster)
             try addXML("ppt/notesMasters/_rels/notesMaster1.xml.rels", PPTXTemplates.notesMasterRels)
-            try addXML("ppt/theme/theme2.xml", PPTXTemplates.theme)
+            try addXML("ppt/theme/theme2.xml", styled?.officeTheme ?? PPTXTemplates.theme)
         }
         for (i, slide) in effectiveSlides.enumerated() {
             try Task.checkCancellation()
             var relationships = SlideRelationships(packageBudget: packageBudget)
-            try addXML("ppt/slides/slide\(i + 1).xml", try Self.slideXML(slide, fragmentSlides: fragmentSlides, relationships: &relationships))
+            try addXML("ppt/slides/slide\(i + 1).xml", try slide.canvas?.xml() ?? Self.slideXML(slide, fragmentSlides: fragmentSlides, relationships: &relationships))
             var extraRels = relationships.xml
+            for item in slide.canvas?.items ?? [] {
+                guard case let .picture(media, _) = item else { continue }
+                if written.insert(media.name).inserted {
+                    try pkg.addData("ppt/media/\(media.name)", media.asset.data)
+                }
+                let target = "../media/" + media.name
+                try packageBudget.reserveRelationship(id: "picture", suffix: "image", target: target)
+                extraRels += #"<Relationship Id="picture" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="\#(target)"/>"#
+            }
             if let notes = slide.notes {
                 var noteRelationships = SlideRelationships(packageBudget: packageBudget, notes: true)
                 let number = i + 1
@@ -224,9 +241,9 @@ public struct PPTXExporter: DocumentExporter {
             self.init(text: nodes.plainText, ordered: ordered, number: number, level: level, inlines: nodes)
         }
     }
-    struct Slide { let title: String; let body: [Paragraph]; var titleInlines: [MarkdownInline]? = nil; var notes: [Paragraph]? = nil }
+    struct Slide { let title: String; let body: [Paragraph]; var titleInlines: [MarkdownInline]? = nil; var notes: [Paragraph]? = nil; var canvas: Authoring.Canvas? = nil }
 
-    private static func slides(from result: ConverterResult) throws -> [Slide] {
+    static func slides(from result: ConverterResult) throws -> [Slide] {
         // Preserve associated tables, including slides containing only tables.
         let explicit = result.sections.filter { $0.kind == .slide || ($0.slideNumber != nil && $0.kind != .image) }
         if !explicit.isEmpty {
@@ -519,7 +536,7 @@ public struct PPTXExporter: DocumentExporter {
 
     /// Native presenter notes live in a notes-slide part with a backlink to the
     /// owning slide. External hyperlinks/styles use the same run writer as slides.
-    private static func notesXML(_ paragraphs: [Paragraph], fragmentSlides: [String: Int], relationships: inout SlideRelationships) throws -> String {
+    static func notesXML(_ paragraphs: [Paragraph], fragmentSlides: [String: Int], relationships: inout SlideRelationships) throws -> String {
         var body = ""
         for paragraph in paragraphs {
             try Task.checkCancellation()
@@ -550,7 +567,7 @@ public struct PPTXExporter: DocumentExporter {
     </Relationships>
     """
 
-    private static func contentTypes(slideCount: Int, noteSlideIDs: Set<Int>) -> String {
+    private static func contentTypes(slideCount: Int, noteSlideIDs: Set<Int>, defaults: String) -> String {
         var overrides = """
         <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>\
         <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>\
@@ -570,11 +587,11 @@ public struct PPTXExporter: DocumentExporter {
         return OOXMLPackageWriter.xmlDeclaration + """
         <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\
         <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\
-        <Default Extension="xml" ContentType="application/xml"/>\(overrides)</Types>
+        <Default Extension="xml" ContentType="application/xml"/>\(defaults)\(overrides)</Types>
         """
     }
 
-    private static func presentationXML(slideCount: Int, notesMaster: Bool) -> String {
+    private static func presentationXML(slideCount: Int, notesMaster: Bool, wide: Bool = false) -> String {
         // sldMasterIdLst uses rId1; slides use rId2... (see presentationRels).
         // The notes master list must follow sldMasterIdLst and precede sldIdLst.
         let notesMasters = notesMaster ? "<p:notesMasterIdLst><p:notesMasterId r:id=\"notesMaster\"/></p:notesMasterIdLst>" : ""
@@ -588,7 +605,7 @@ public struct PPTXExporter: DocumentExporter {
         xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">\
         <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>\(notesMasters)\
         <p:sldIdLst>\(sldIds)</p:sldIdLst>\
-        <p:sldSz cx="9144000" cy="6858000" type="screen4x3"/>\
+        \(wide ? #"<p:sldSz cx="12192000" cy="6858000" type="screen16x9"/>"# : #"<p:sldSz cx="9144000" cy="6858000" type="screen4x3"/>"#)\
         <p:notesSz cx="6858000" cy="9144000"/></p:presentation>
         """
     }
