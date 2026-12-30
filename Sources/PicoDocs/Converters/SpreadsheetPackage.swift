@@ -77,6 +77,23 @@ struct SpreadsheetPackage {
         return data
     }
 
+    /// Resolve every linked object against the owning part, using the same
+    /// bounded, package-local rules as worksheet discovery.
+    func gridLinks(from owner: String, relationships: String, expected: [String: String]) throws -> [String: String] {
+        let invalid = PicoDocsError.fileCorrupted
+        var budget = Self.metadataLimit
+        let links = try Self.parse(.relationships, from: relationships, in: package, remainingBytes: &budget)
+        guard links.relationships.count == expected.count else { throw invalid }
+        let directory = (owner as NSString).deletingLastPathComponent
+        var paths: [String: String] = [:]
+        for (id, kind) in expected {
+            guard let link = links.relationships[id], link.isType(kind) else { throw invalid }
+            paths[id] = try link.path(relativeTo: directory, in: package)
+        }
+        try package.check()
+        return paths
+    }
+
     private struct Relationship {
         let type: String
         let target: String
