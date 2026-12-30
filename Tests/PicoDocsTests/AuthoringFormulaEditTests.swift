@@ -168,6 +168,21 @@ struct AuthoringFormulaEditTests {
     #expect(try A.formulaTargets(in: result).last?.cached == 9)
     #expect(try AuthoringParts(result).files[path] == parts.files[path])
   }
+  @Test(arguments: ["EQUIPMENT", "'eQuIpMeNt'"])
+  func chartSheetCase(_ spelling: String) throws {
+    let source = try workbook()
+    var parts = try AuthoringParts(source)
+    let xml = try AuthoringTests.part(source, chart)
+    parts.files[chart] = Data(
+      xml.replacingOccurrences(of: "'Equipment'!", with: spelling + "!").utf8)
+    let change = A.FormulaEdit(sheet: "INPUTS", cell: "B2", expected: .number(2), value: .number(3))
+    let result = try A.editFormulas([change], in: parts.data())
+    let output = try AuthoringTests.part(result, chart)
+    #expect(output.contains(spelling + "!$D$2:$D$3"))
+    #expect(output.contains("<c:v>910.0</c:v>"))
+    #expect(throws: A.Failure.self) { try A.editFormulas([change, update], in: source) }
+  }
+
   @Test func linkedSeriesTitle() throws {
     let source = try workbook()
     var parts = try AuthoringParts(source)

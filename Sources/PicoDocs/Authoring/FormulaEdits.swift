@@ -257,7 +257,8 @@ private struct FormulaDocument {
   mutating func apply(_ changes: [A.FormulaEdit]) throws -> Data {
     var pending: [Address: A.FormulaEdit] = [:]
     for edit in changes {
-      guard let s = book.sheets.firstIndex(where: { $0.name == edit.sheet }),
+      let sheetName = edit.sheet.lowercased()
+      guard let s = book.sheets.firstIndex(where: { $0.name.lowercased() == sheetName }),
         edit.cell.utf8.count <= 10,
         let pos = SpreadsheetCellAddress(reference: edit.cell)
       else { throw Failure.invalid("Check worksheet name and A1 address") }
@@ -364,7 +365,8 @@ extension AuthoringParts {
         let cells = reference[reference.index(after: separator)...].replacingOccurrences(
           of: "$", with: ""
         ).components(separatedBy: ":")
-        guard let source = book.sheets.first(where: { $0.name == sheet }),
+        let sheetName = sheet.lowercased()
+        guard let source = book.sheets.first(where: { $0.name.lowercased() == sheetName }),
           (1...2).contains(cells.count),
           let first = SpreadsheetCellAddress(reference: cells[0]),
           let last = SpreadsheetCellAddress(reference: cells[cells.count - 1]),
