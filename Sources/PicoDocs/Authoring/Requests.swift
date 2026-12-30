@@ -32,8 +32,8 @@ extension Authoring {
           "presentation", "table", "chart", "cell", "replace", "move", "remove", "append", "notes",
         ]),
       .init(
-        .pages, edit: ["equalLengthASCII"],
-        experimental: ["nativeTemplate", "replacePhrase", "simpleBody"]),
+        .pages, create: ["document", "markdown"], edit: ["equalLengthASCII"],
+        experimental: ["document", "markdown", "nativeTemplate", "replacePhrase", "simpleBody"]),
       .init(
         .key, edit: ["equalLengthASCII"], experimental: ["nativeTemplate", "singleRunUnicode"]),
       .init(
@@ -72,6 +72,8 @@ extension Authoring {
       return try source(value, as: format)
     case (let format, .nativeTemplate(let template)):
       return try instantiate(template, format: format, assets: assets)
+    case (.pages, .document(let doc)): return try pages(doc)
+    case (.pages, .markdown(let value)): return try pages(.init(markdown: value))
     case (.docx, .document(let doc)): return try docx(doc, assets: assets)
     case (.xlsx, .workbook(let book)): return try xlsx(book)
     case (.pptx, .presentation(let deck)): return try pptx(deck, assets: assets)

@@ -212,7 +212,7 @@ extension AuthoringTests {
     let result = try A.create(json: bytes)
     #expect(try PowerPointTextEditor().textRuns(in: result).first?.text == "안녕")
     #expect(throws: A.Failure.self) { try A.create(json: Data("{}".utf8)) }
-    #expect(throws: A.Failure.self) { try A.create(.init(.pages, .markdown("Test"))) }
+    #expect(try PagesEditor().editableText(A.create(.init(.pages, .markdown("Test")))) == "Test")
     #expect(A.capabilities.contains { $0.format == .keyx && $0.create.isEmpty })
   }
   @Test func maliciousPackages() throws {
