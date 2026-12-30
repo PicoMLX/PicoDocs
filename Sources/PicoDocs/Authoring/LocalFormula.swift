@@ -29,6 +29,20 @@ struct LocalFormula {
   private let lookup: Lookup
   private var calculating: Bool
   private var i = 0
+  // Only populated during structural edits. The parser knows which identifiers
+  // are sheet names, coordinates and the inherited sheet of a range endpoint.
+  private var shift: GridShift?
+  private var replacements: [(Range<Int>, String)] = []
+
+  mutating func translated(_ change: GridShift) throws -> String {
+    shift = change
+    _ = try run()
+    var result = bytes
+    for (range, value) in replacements.reversed() {
+      result.replaceSubrange(range, with: value.utf8)
+    }
+    return String(decoding: result, as: UTF8.self)
+  }
 
   init(
     _ source: String, at origin: Address, names: [String: Int], calculating: Bool,
@@ -165,10 +179,28 @@ struct LocalFormula {
     _ = take(36)
     let word = letters()
     guard (1...3).contains(word.count) else { throw invalid }
+    let columnEnd = i
     let column = word.utf8.reduce(0) { $0 * 26 + Int($1) - 64 }
     _ = take(36)
+    let rowStart = i
     guard column <= 16384, next != 48, let row = Int(try digits()), row <= 1_048_576 else {
       throw invalid
+    }
+    if let shift, sheet == shift.sheet {
+      let position = shift.rows ? row : column
+      if position == shift.index && shift.delta < 0 {
+        throw Failure.invalid("Deletion removes a formula reference at \(origin.a1)")
+      }
+      if position >= shift.index {
+        let updated = position + shift.delta
+        guard updated <= (shift.rows ? 1_048_576 : 16384) else { throw invalid }
+        if shift.rows {
+          replacements.append((rowStart..<i, String(updated)))
+        } else {
+          replacements.append(
+            ((columnEnd - word.utf8.count)..<columnEnd, XLSXExporter.columnName(updated)))
+        }
+      }
     }
     return .init(sheet: sheet, row: row - 1, column: column - 1)
   }
@@ -235,6 +267,7 @@ struct LocalFormula {
       arguments += 1
       guard arguments <= 255 else { throw invalid }
       let start = i
+      let mark = replacements.count
       if let first = try? reference(), next == 58 || next == 44 || next == 41 {
         let last = take(58) ? try coordinate(sheet: first.sheet) : first
         let columns = min(first.column, last.column)...max(first.column, last.column)
@@ -242,11 +275,13 @@ struct LocalFormula {
         guard rows.count * columns.count <= 100_000 else {
           throw Failure.limit("Formula range exceeds 100,000 cells")
         }
+        if shift != nil { continue }
         for r in rows {
           for c in columns { add(try lookup(.init(sheet: first.sheet, row: r, column: c), true)) }
         }
       } else {
         i = start
+        replacements.removeLast(replacements.count - mark)
         add(try expression(depth))
       }
     } while take(44)

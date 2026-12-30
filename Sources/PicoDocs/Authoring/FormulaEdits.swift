@@ -35,6 +35,11 @@ extension Authoring {
     }
   }
 
+  static func translateGrid(_ shift: GridShift, in data: Data) throws -> Data {
+    var doc = try FormulaDocument(data)
+    return try doc.translate(shift)
+  }
+
   static func worksheetTargets(in data: Data) throws -> ([FormulaTarget], [OfficeTarget]) {
     let doc = try FormulaDocument(data)
     return (doc.targets, try doc.textTargets())
@@ -44,11 +49,16 @@ extension Authoring {
     sheet: String, cell: String, expected: String, text: String, in data: Data
   ) throws -> Data {
     let doc = try FormulaDocument(data)
-    guard doc.permitsText else { throw Failure.unsupported("Use a literal workbook without charts or tables") }
+    guard doc.permitsText else {
+      throw Failure.unsupported("Use a literal workbook without charts or tables")
+    }
     do {
-      return try XLSXCellEditor().applyEdits([
-        .init(address: .init(sheetName: sheet, cell: cell), expected: .text(expected), replacement: .text(text))
-      ], to: data)
+      return try XLSXCellEditor().applyEdits(
+        [
+          .init(
+            address: .init(sheetName: sheet, cell: cell), expected: .text(expected),
+            replacement: .text(text))
+        ], to: data)
     } catch XLSXCellEditor.EditError.staleValue {
       throw Failure.stale("Refresh the worksheet text target")
     } catch XLSXCellEditor.EditError.invalidReplacement {
@@ -89,10 +99,11 @@ private struct FormulaDocument {
   private var hasTables = false
   // The literal editor cannot synchronize chart labels, table headers or dependent caches.
   var permitsText: Bool {
-    !hasTables && charts.isEmpty && !locations.contains {
-      if case .formula = $0.target.content { return true }
-      return false
-    }
+    !hasTables && charts.isEmpty
+      && !locations.contains {
+        if case .formula = $0.target.content { return true }
+        return false
+      }
   }
 
   func textTargets() throws -> [A.OfficeTarget] {
@@ -320,6 +331,19 @@ private struct FormulaDocument {
     var rows = Array(repeating: Array(repeating: A.Cell.empty, count: width), count: row)
     for (a, cell) in entries { rows[a.row][a.column] = cell }
     return rows
+  }
+
+  mutating func translate(_ shift: GridShift) throws -> Data {
+    var names: [String: Int] = [:]
+    for (s, sheet) in book.sheets.enumerated() { names[sheet.name.lowercased()] = s }
+    for item in locations {
+      guard case .formula(let source) = item.target.content else { continue }
+      try Task.checkCancellation()
+      let a = item.address
+      var parser = try LocalFormula(source, at: a, names: names, calculating: false) { _, _ in nil }
+      book.sheets[a.sheet].rows[a.row][a.column] = .calculated(try parser.translated(shift))
+    }
+    return try apply([])
   }
 
   mutating func apply(_ changes: [A.FormulaEdit]) throws -> Data {
