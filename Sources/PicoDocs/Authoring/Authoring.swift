@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(ImageIO)
+  import ImageIO
+#endif
 
 /// Stateless, in-memory authoring. Asset keys are opaque identifiers, never paths or URLs.
 public enum Authoring {
@@ -194,7 +197,18 @@ public enum Authoring {
       try checkText(asset.alt ?? "", limit: 1024)
       self.asset = asset
       name = "image\(index).\(ext)"
-      ratio = w / h
+      #if canImport(ImageIO)
+        if let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+          let orientation = properties[kCGImagePropertyOrientation as String] as? Int,
+          (5...8).contains(orientation) {
+          ratio = h / w
+        } else {
+          ratio = w / h
+        }
+      #else
+        ratio = w / h
+      #endif
     }
   }
   static func media(_ assets: Assets) throws -> [String: Media] {
