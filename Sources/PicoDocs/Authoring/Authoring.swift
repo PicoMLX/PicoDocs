@@ -30,6 +30,10 @@ public enum Authoring {
       self.heading = heading
       self.body = body
     }
+    public static let graphite = Theme(
+      ink: "222831", paper: "FDFAF5", accent: "B33C23", tint: "EDEAE5", heading: "Helvetica Neue")
+    public static let iris = Theme(
+      ink: "231A45", paper: "FBFAFF", accent: "6147CB", tint: "EBE8FA", heading: "Arial")
     public static let grove = Theme(
       ink: "103C35", paper: "FFFCF5", accent: "BC572E", tint: "E4EEE8")
     public static let coast = Theme(
@@ -150,7 +154,10 @@ public enum Authoring {
   public struct Presentation: Codable, Sendable {
     public var slides: [Slide]
     public var theme: Theme?
-    public init(_ slides: [Slide], theme: Theme? = nil) {
+    /// Allow text and tables to flow onto follow-up pages on canvas-based outputs.
+    public var continuations: Bool?
+    public init(_ slides: [Slide], theme: Theme? = nil, continuations: Bool? = nil) {
+      self.continuations = continuations
       self.slides = slides
       self.theme = theme
     }

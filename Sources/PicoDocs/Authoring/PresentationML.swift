@@ -5,6 +5,7 @@ extension Authoring {
     try powerPoint(deck, assets: assets)
   }
   static func powerPoint(_ deck: Presentation, assets: Assets, master: PowerPointMaster? = nil, template: Bool = false) throws -> Data {
+    let deck = try deck.paginated()
     let pages = try canvases(deck, assets)
     let design = try master.map { try OfficeMaster($0, deck: deck, assets: assets, template: template) }
     let slides = pages.map { page in

@@ -81,7 +81,11 @@ extension Authoring {
         let cell = Frame(
           0, 0, frame.width / Double(first.count) - 18, frame.height / Double(rows.count) - 9)
         var size = 18.0
-        for row in rows { for value in row { size = try Self.fit(value, cell, size) } }
+        for (r, row) in rows.enumerated() {
+          for (c, value) in row.enumerated() {
+            size = try Self.fit(value, cell, size, font: t.body, bold: r == 0 || c == 0)
+          }
+        }
         items.append(.table(frame, rows, size))
       } else if layout == .twoColumns {
         guard !split, let second = slide.second else {
@@ -126,39 +130,22 @@ extension Authoring {
       guard (10...96).contains(size) else { throw Failure.invalid("Font size must be 10–96 pt") }
       items.append(
         .box(
-          frame, fill, text, bold ? theme.heading : theme.body, try Self.fit(text, frame, size),
+          frame, fill, text, bold ? theme.heading : theme.body, try Self.fit(text, frame, size, font: bold ? theme.heading : theme.body, bold: bold),
           color, bold))
     }
-    /// Conservative wrap estimate for platforms without font measurement.
-    static func fit(_ text: String, _ frame: Frame, _ maximum: Double) throws -> Double {
+    static func fit(_ text: String, _ frame: Frame, _ maximum: Double, font: String, bold: Bool) throws -> Double {
       try checkText(text, limit: 8192)
       if text.isEmpty { return maximum }
       var size = maximum
       while size >= 10 {
-        var lines = 1
-        var width = 0.0
-        for token in text.components(separatedBy: " ") {
-          for (index, line) in token.components(separatedBy: "\n").enumerated() {
-            if index > 0 {
-              lines += 1
-              width = 0
-            }
-            let length = line.unicodeScalars.reduce(0.0) { $0 + ($1.isASCII ? 0.61 : 1.05) } * size
-            if width > 0 && width + length > frame.width {
-              lines += 1
-              width = 0
-            }
-            lines += max(0, Int(ceil(length / frame.width)) - 1)
-            width += length + size * 0.32
-          }
-        }
-        if Double(lines) * size * 1.32 <= frame.height { return size }
+        if fits(text, in: frame, font: font, size: size, bold: bold) { return size }
         size -= 1
       }
       throw Failure.invalid("Shorten or split overflowing text near ‘\(text.prefix(32))’")
     }
   }
   static func canvases(_ deck: Presentation, _ assets: Assets) throws -> [Canvas] {
+    let deck = try deck.paginated()
     guard (1...500).contains(deck.slides.count) else { throw Failure.limit("Use 1–500 slides") }
     let theme = deck.theme ?? .grove
     try theme.validate()
