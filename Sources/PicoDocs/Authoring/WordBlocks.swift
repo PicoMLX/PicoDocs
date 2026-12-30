@@ -78,7 +78,7 @@ extension Authoring {
   }
 }
 
-private struct WordNode {
+struct WordNode {
   let element: PartXML.Element
   let children: [WordNode]
   var tag: String {
@@ -91,9 +91,10 @@ private struct WordNode {
   }
 }
 
-private struct WordBlocks {
+struct WordBlocks {
   var items: [WordItem] = []
   var bodyCount = 0
+  let body: WordNode
 
   init(_ xml: PartXML) throws {
     // PartXML emits elements in postorder. Index once even for large tables.
@@ -113,6 +114,7 @@ private struct WordBlocks {
     else {
       throw Authoring.Failure.unsupported("Expected a Word document body")
     }
+    self.body = body
     var paragraph = 0
     var table = 0
     for node in body.children {
@@ -154,7 +156,7 @@ private struct WordBlocks {
   }
 }
 
-private struct WordItem {
+struct WordItem {
   let paragraph: WordNode
   let target: Authoring.WordTarget
   var pieces: [(PartXML.Element, String)] = []

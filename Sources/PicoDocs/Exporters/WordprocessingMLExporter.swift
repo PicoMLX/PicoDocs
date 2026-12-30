@@ -68,6 +68,7 @@ public struct WordprocessingMLExporter: DocumentExporter {
         let images = try Self.imageIndex(result.sections)
         try Task.checkCancellation()
         let builder = Builder(images: images, blocks: blocks, maximumDocumentBytes: maximumDocumentBytes)
+        if let style = document?.wordTableStyle, let palette = document?.palette { builder.tableDesign = (style, palette) }
         if let failure = builder.failure { throw failure }
         for (index, block) in blocks.enumerated() {
             try Task.checkCancellation()
@@ -316,6 +317,7 @@ public struct WordprocessingMLExporter: DocumentExporter {
         private var numberingRelAdded = false
         private var drawingCounter = 0
         private var drawingBudget = DrawingBudget()
+        var tableDesign: (Authoring.WordTableStyle, Authoring.Theme)?
         private var remainingTableStructure = 64 * 1024 * 1024
         private var externalLinkRelationships: [String: String] = [:]
         private var emittedMediaRel: [String: String] = [:]   // media filename -> relID
@@ -601,17 +603,7 @@ public struct WordprocessingMLExporter: DocumentExporter {
             let blip = ext == "svg"
                 ? "<a:blip><a:extLst><a:ext uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\"><asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" r:embed=\"\(relID)\"/></a:ext></a:extLst></a:blip>"
                 : "<a:blip r:embed=\"\(relID)\"/>"
-            return markup("""
-            <w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">\
-            <wp:extent cx="\(cx)" cy="\(cy)"/>\
-            <wp:docPr id="\(docPrID)" name="\(name)"\(descr)/>\
-            <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">\
-            <pic:pic><pic:nvPicPr><pic:cNvPr id="\(docPrID)" name="\(name)"/><pic:cNvPicPr/></pic:nvPicPr>\
-            <pic:blipFill>\(blip)<a:stretch><a:fillRect/></a:stretch></pic:blipFill>\
-            <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="\(cx)" cy="\(cy)"/></a:xfrm>\
-            <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>\
-            </a:graphicData></a:graphic></wp:inline></w:drawing></w:r>
-            """)
+            return markup(WordprocessingMLExporter.inlinePicture(cx:cx,cy:cy,docPrID:docPrID,name:name,descr:descr,blip:blip))
         }
 
         // MARK: Table
@@ -630,6 +622,21 @@ public struct WordprocessingMLExporter: DocumentExporter {
                 return ""
             }
             remainingTableStructure -= rows.count * columns * 256
+            if let (style, palette) = tableDesign {
+                let widths = style.widths(columns)
+                var out = markup(style.opening(widths, palette))
+                for (index,row) in rows.enumerated() {
+                    guard checkCancellation() else { return "" }
+                    out += markup(index == 0 && style.repeatHeader != false ? "<w:tr><w:trPr><w:tblHeader/></w:trPr>" : "<w:tr>")
+                    for column in 0..<columns {
+                        let cell = column < row.count ? row[column] : ""
+                        out += markup(style.cell(widths[column], index, palette))
+                        out += cellParagraph(cell, header: index == 0) + markup("</w:tc>")
+                    }
+                    out += markup("</w:tr>")
+                }
+                return out + markup("</w:tbl>")
+            }
             let borders = """
             <w:tblBorders>\
             <w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/>\
@@ -662,12 +669,13 @@ public struct WordprocessingMLExporter: DocumentExporter {
 
         /// A table cell paragraph. `<br>` separators become hard line breaks; each
         /// segment is parsed for inline emphasis/links so `**x**` etc. round-trip.
-        private func cellParagraph(_ cell: String) -> String {
+        private func cellParagraph(_ cell: String, header: Bool = false) -> String {
             guard checkCancellation() else { return "" }
             let nodes = MarkdownInlineParser.parse(cell, tableCell: true)
             guard checkCancellation() else { return "" }
-            let content = renderRuns(nodes, bold: false, italic: false)
-            return paragraph(pPr: "", content: content)
+            let content = renderRuns(nodes, bold: header, italic: false)
+            let spacing = tableDesign == nil ? "" : #"<w:pPr><w:spacing w:after="60"/><w:ind w:left="60" w:right="80"/></w:pPr>"#
+            return paragraph(pPr: spacing, content: content)
         }
 
         // MARK: Run/paragraph primitives
@@ -813,5 +821,22 @@ public struct WordprocessingMLExporter: DocumentExporter {
             instances += "<w:num w:numId=\"\(continuationNumID)\"><w:abstractNumId w:val=\"2\"/></w:num>"
         }
         return OOXMLPackageWriter.xmlDeclaration + "<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\(definitions)\(instances)</w:numbering>"
+    }
+}
+
+
+extension WordprocessingMLExporter {
+    static func inlinePicture(cx:Int, cy:Int, docPrID:Int, name:String, descr:String, blip:String) -> String {
+            return """
+            <w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">\
+            <wp:extent cx="\(cx)" cy="\(cy)"/>\
+            <wp:docPr id="\(docPrID)" name="\(name)"\(descr)/>\
+            <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">\
+            <pic:pic><pic:nvPicPr><pic:cNvPr id="\(docPrID)" name="\(name)"/><pic:cNvPicPr/></pic:nvPicPr>\
+            <pic:blipFill>\(blip)<a:stretch><a:fillRect/></a:stretch></pic:blipFill>\
+            <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="\(cx)" cy="\(cy)"/></a:xfrm>\
+            <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>\
+            </a:graphicData></a:graphic></wp:inline></w:drawing></w:r>
+            """
     }
 }

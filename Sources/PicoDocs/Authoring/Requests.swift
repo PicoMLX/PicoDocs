@@ -18,7 +18,7 @@ extension Authoring {
   }
   public static var capabilities: [Capability] {
     var result: [Capability] = [
-      .init(.docx, create: ["document", "markdown"], edit: ["replace", "append", "paragraph", "insertAfter", "removeParagraph", "cell"]),
+      .init(.docx, create: ["document", "markdown"], edit: ["replace", "append", "paragraph", "insertAfter", "removeParagraph", "cell", "insertRow", "removeRow", "picture", "replacePicture", "removePicture"]),
       .init(.xlsx, create: ["workbook", "markdown"], edit: ["literalCell", "literalGrid"]),
       .init(.potx, create: ["presentation", "markdown"]),
       .init(
@@ -144,7 +144,7 @@ extension Authoring {
     case .text(let format, let change): return try editText(change, in: data, format: format)
     case .pdf(let op): return try editPDF(op, in: data, assets: assets)
     case .native(let changes): return try editNative(changes, in: data)
-    case .docx(let change): return try editWord(change, in: data)
+    case .docx(let change): return try editWord(change, in: data, assets: assets)
     case .pptx(let change):
       return try PowerPointTextEditor().applying(change, to: data, assets: assets)
     case .keyx(let change): return try editKeyx(change, in: data, assets: assets)

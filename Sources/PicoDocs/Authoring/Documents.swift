@@ -16,11 +16,13 @@ extension Authoring {
     public var blocks: [Block]
     public var header, footer: String?
     public var pageNumbers: Bool?
+    public var wordTableStyle: WordTableStyle?
     public var theme: Theme?
     public init(
       _ blocks: [Block], header: String? = nil, footer: String? = nil, pageNumbers: Bool? = nil,
-      theme: Theme? = nil
+      theme: Theme? = nil, wordTableStyle: WordTableStyle? = nil
     ) {
+      self.wordTableStyle = wordTableStyle
       self.blocks = blocks
       self.header = header
       self.footer = footer
@@ -83,6 +85,7 @@ extension Authoring {
           guard let first = rows.first, (1...16).contains(first.count), rows.count <= 10000 else {
             throw Failure.invalid("Use 1–16 table columns and 1–10,000 rows")
           }
+          try wordTableStyle?.validate(columns: first.count)
           for row in rows {
             guard row.count == first.count else { throw Failure.invalid("Ragged table") }
             try row.forEach(admit)
@@ -140,6 +143,11 @@ extension Authoring {
     case paragraph(number: Int, expected: String, text: String)
     case insertAfter(paragraph: Int, expected: String, text: String)
     case removeParagraph(number: Int, expected: String)
+    case insertRow(table: Int, after: Int, expected: [String], values: [String])
+    case removeRow(table: Int, row: Int, expected: [String])
+    case picture(afterParagraph: Int, expected: String, asset: String, width: Double? = nil)
+    case replacePicture(paragraph: Int, expectedID: String, asset: String)
+    case removePicture(paragraph: Int, expectedID: String)
     case cell(table: Int, row: Int, column: Int, expected: String, text: String)
   }
   static func wordParts(_ data: Data) throws -> AuthoringParts {
@@ -152,8 +160,17 @@ extension Authoring {
     return parts
   }
   public static func editWord(_ edit: WordEdit, in data: Data) throws -> Data {
+    try editWord(edit,in:data,assets:[:])
+  }
+  public static func editWord(_ edit: WordEdit, in data: Data, assets: Assets) throws -> Data {
     var parts = try wordParts(data)
     switch edit {
+    case .insertRow(let table,let row,let expected,let values):
+      try parts.changeRow(table:table,row:row,expected:expected,insert:values)
+    case .removeRow(let table,let row,let expected):
+      try parts.changeRow(table:table,row:row,expected:expected,insert:nil)
+    case .picture,.replacePicture,.removePicture:
+      try parts.wordPicture(edit,assets:assets)
     case .replace(let find, let value):
       return try WordEditor().applyEdits([.init(find: find, replace: value)], to: data).data
     case .append(let text):
@@ -207,6 +224,7 @@ extension Authoring.Document {
       with:
         #"<w:rPr><w:rFonts w:ascii="\#(palette.heading)" w:hAnsi="\#(palette.heading)"/><w:b/><w:color w:val="\#(palette.accent)"/>"#
     )
+    .replacingOccurrences(of: "</w:styles>", with: (wordTableStyle?.definition(palette) ?? "") + "</w:styles>")
   }
   func addFurniture(
     _ writer: inout OOXMLPackageWriter, types: inout String,

@@ -243,3 +243,20 @@ let revised = try Authoring.apply(.pptx(.masterFooter(expected: "PLANNING", text
 ~~~
 
 The master carries one shared logo and footer. Title, section, title and text, and two-column slides use editable layout placeholders with inherited positions. Closing slides reuse the title layout. Rich media, custom compositions and appended canvases use the blank layout with independent shapes. Custom overlays can cover the master. Reserve the bottom 40 points for branding. The footer edit targets the original dedicated master shape in a generated PPTX. Arbitrary third-party template import is outside this API.
+
+### Word table and picture editing
+
+Set `Document.wordTableStyle` to `.init(columnWeights: [3,2,2])` for a three-column report. Widths are relative across the text area. Omit weights for equal widths. The style applies to all Word tables and uses the document theme, a bold repeating header and native row banding. Set `banded` or `repeatHeader` to false to disable either.
+
+~~~swift
+let revised = try Authoring.editWord(
+  .insertRow(table: 1, after: 2, expected: ["A","2","4"], values: ["B","3","6"]),
+  in: source)
+let illustrated = try Authoring.editWord(
+  .picture(afterParagraph: 2, expected: "Overview", asset: "photo", width: 320),
+  in: revised, assets: assets)
+~~~
+
+Use one-based body paragraph numbers and exact row contents from wordTargets. Row insertion inherits cell, paragraph and first-run properties. Removal takes the expected row values and keeps at least one row. Use simple rectangular tables with single-paragraph cells. Merged, bookmarked and complex tables are outside this path.
+
+`Authoring.wordPictures(in:)` returns the paragraph, embedded relationship ID and alt text of simple inline pictures in dedicated paragraphs. Pass the current paragraph and ID to `replacePicture` or `removePicture`. Supply new assets through the editWord overload or apply. Replacement fits inside the old bounds, updates supplied alt text and leaves other references untouched. Removal deletes the picture paragraph. Existing media parts and relationships are retained, so these operations are unsuitable for secure redaction.
