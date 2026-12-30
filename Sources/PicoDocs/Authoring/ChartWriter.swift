@@ -4,15 +4,37 @@ struct ChartWriter {
   let sheet: Authoring.Sheet, chart: Authoring.Chart, theme: Authoring.Theme
   init(_ sheet: Authoring.Sheet, chart: Authoring.Chart, theme: Authoring.Theme) throws {
     try Authoring.checkText(chart.title, limit: 256)
-    guard (2...1001).contains(sheet.rows.count), min(chart.labels, chart.values) > 0,
-      sheet.rows.allSatisfy({ $0.count >= max(chart.labels, chart.values) }),
-      sheet.rows.dropFirst().allSatisfy({
-        ($0[chart.labels - 1].label?.utf8.count ?? 1025) <= 1024
-          && $0[chart.values - 1].numeric?.isFinite == true
+    guard (chart.additionalValues?.count ?? 0) <= 5 else {
+      throw Authoring.Failure.limit("Use at most six chart series")
+    }
+    let columns = [chart.values] + (chart.additionalValues ?? [])
+    guard (2...1001).contains(sheet.rows.count), chart.labels > 0,
+      columns.count <= 6, Set(columns).count == columns.count,
+      columns.allSatisfy({ $0 > 0 && $0 != chart.labels }),
+      sheet.rows.allSatisfy({ row in
+        row.count >= chart.labels && columns.allSatisfy { $0 <= row.count }
+      }),
+      sheet.rows.dropFirst().allSatisfy({ row in
+        (row[chart.labels - 1].label?.utf8.count ?? 1025) <= 1024
+          && columns.allSatisfy { row[$0 - 1].numeric?.isFinite == true }
       })
     else {
       throw Authoring.Failure.invalid(
-        "Chart needs a header and 1–1000 text labels and numeric values")
+        "Chart needs 1–1000 text labels and 1–6 distinct numeric columns")
+    }
+    if columns.count > 1 {
+      // Category text is copied into every series cache. Reserve headroom
+      // below the chart XML part limit for point markup and numeric caches.
+      let bytes = sheet.rows.dropFirst().reduce(0) {
+        $0 + OOXMLPackageWriter.escape($1[chart.labels - 1].label ?? "").utf8.count
+      }
+      guard bytes * columns.count <= 12 << 20 else {
+        throw Authoring.Failure.limit("Reduce the repeated chart labels to 12 MiB")
+      }
+      for column in columns {
+        guard let name = sheet.rows[0][column - 1].label, !name.isEmpty, name.utf8.count <= 1024
+        else { throw Authoring.Failure.invalid("Give each chart series a short text header") }
+      }
     }
     self.sheet = sheet
     self.chart = chart
@@ -44,21 +66,40 @@ struct ChartWriter {
       return
         "<c:\(kind)Ref><c:f>\(escape(reference))</c:f><c:\(kind)Cache>\(cache)</c:\(kind)Cache></c:\(kind)Ref>"
     }
+    let columns = [chart.values] + (chart.additionalValues ?? [])
+    let multi = columns.count > 1
+    let palette = [theme.ink, theme.accent, "C26A29", "5573B0", "7F548E", "70863F"]
+    let categories = points(chart.labels, "str")
+    let series = columns.enumerated().map { i, column in
+      var heading = ""
+      if multi {
+        let reference =
+          "'" + sheet.name.replacingOccurrences(of: "'", with: "''") + "'!$"
+          + XLSXExporter.columnName(column) + "$1"
+        let name = sheet.rows[0][column - 1].label ?? ""
+        heading =
+          #"<c:tx><c:strRef><c:f>\#(escape(reference))</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>\#(escape(name))</c:v></c:pt></c:strCache></c:strRef></c:tx>"#
+      }
+      return
+        #"<c:ser><c:idx val="\#(i)"/><c:order val="\#(i)"/>\#(heading)<c:spPr>\#(Authoring.solid(palette[i]))</c:spPr><c:cat>\#(categories)</c:cat><c:val>\#(points(column,"num"))</c:val></c:ser>"#
+    }.joined()
+    let legend =
+      multi ? #"<c:legend><c:legendPos val="b"/><c:layout/><c:overlay val="0"/></c:legend>"# : ""
     // Apple importers may suppress both axes when tick-label position
     // and axis visibility are left implicit.
     let size = embedded ? 1600 : 1100
-    let labels = #"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="\#(size)"/></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>"#
+    let labels =
+      #"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="\#(size)"/></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>"#
     let extra =
       embedded ? #"<c:externalData r:id="data"><c:autoUpdate val="0"/></c:externalData>"# : ""
     return #"""
       <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
       <c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>\#(escape(chart.title))</a:t></a:r></a:p></c:rich></c:tx></c:title>
-      <c:plotArea><c:layout/><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:order val="0"/><c:spPr>\#(Authoring.solid(theme.ink))</c:spPr>
-      <c:cat>\#(points(chart.labels,"str"))</c:cat><c:val>\#(points(chart.values,"num"))</c:val></c:ser>
-      <c:dLbls>\#(labels)<c:showVal val="1"/></c:dLbls><c:axId val="10"/><c:axId val="20"/></c:barChart>
+      <c:plotArea><c:layout/><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>\#(series)
+      <c:dLbls>\#(labels)<c:showVal val="\#(multi ? 0 : 1)"/></c:dLbls><c:axId val="10"/><c:axId val="20"/></c:barChart>
       <c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/>\#(labels)<c:crossAx val="20"/></c:catAx>
       <c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:tickLblPos val="nextTo"/>\#(labels)<c:crossAx val="10"/><c:crossBetween val="between"/></c:valAx>
-      </c:plotArea><c:plotVisOnly val="1"/></c:chart>\#(extra)</c:chartSpace>
+      </c:plotArea>\#(legend)<c:plotVisOnly val="1"/></c:chart>\#(extra)</c:chartSpace>
       """#
   }
 }

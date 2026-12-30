@@ -15,7 +15,10 @@ extension Authoring {
   public struct Chart: Codable, Sendable {
     public var title: String
     public var labels, values: Int
-    public init(_ title: String, labels: Int = 1, values: Int = 2) {
+    /// One-based numeric columns after the primary series. Series names come from the header.
+    public var additionalValues: [Int]?
+    public init(_ title: String, labels: Int = 1, values: Int = 2, additionalValues: [Int]? = nil) {
+      self.additionalValues = additionalValues
       self.title = title
       self.labels = labels
       self.values = values
@@ -56,7 +59,9 @@ extension Authoring {
         sheets.append(
           .init(
             "Sheet\(sheets.count+1)",
-            rows: rows.map { $0.map { .text(MarkdownInlineParser.parse($0, tableCell: true).plainText) } }))
+            rows: rows.map {
+              $0.map { .text(MarkdownInlineParser.parse($0, tableCell: true).plainText) }
+            }))
       }
       guard !sheets.isEmpty else { throw Failure.invalid("Include a Markdown table") }
       self.init(sheets)
@@ -96,16 +101,21 @@ extension Authoring.Sheet {
       for i in rows.indices { result.rows[i].insert(column[i], at: n - 1) }
       if let count = widths?.count, n <= count { result.widths?.insert(16, at: n - 1) }
       if var chart {
+        chart.additionalValues = chart.additionalValues?.map {
+          $0 >= n && $0 < Int.max ? $0 + 1 : $0
+        }
         if chart.values >= n && chart.values < Int.max { chart.values += 1 }
         if chart.labels >= n && chart.labels < Int.max { chart.labels += 1 }
         result.chart = chart
       }
     case .removeColumn(let n):
-      guard (1...first.count).contains(n), first.count > 1, chart?.values != n, chart?.labels != n
+      guard (1...first.count).contains(n), first.count > 1, chart?.values != n, chart?.labels != n,
+        chart?.additionalValues?.contains(n) != true
       else { throw invalid }
       for i in rows.indices { result.rows[i].remove(at: n - 1) }
       if let count = widths?.count, n <= count { result.widths?.remove(at: n - 1) }
       if var chart {
+        chart.additionalValues = chart.additionalValues?.map { $0 > n ? $0 - 1 : $0 }
         if chart.values > n { chart.values -= 1 }
         if chart.labels > n { chart.labels -= 1 }
         result.chart = chart
