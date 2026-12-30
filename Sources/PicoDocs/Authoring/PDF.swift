@@ -117,8 +117,13 @@ import Foundation
         let height = properties[kCGImagePropertyPixelHeight as String] as? Int
       else { throw Failure.invalid("Unreadable image") }
       let cost = Double(width) * Double(height)
-      guard cost <= 24_000_000, cost <= pixels,
-        let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+      let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+      ]
+      guard width > 0, height > 0, cost <= 24_000_000, cost <= pixels,
+        let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
       else { throw Failure.limit("Check image encoding and decoded pixel budget") }
       pixels -= cost
       let bounds = rect(placement.frame)
