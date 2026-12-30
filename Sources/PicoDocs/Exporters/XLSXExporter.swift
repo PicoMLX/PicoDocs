@@ -191,7 +191,7 @@ public struct XLSXExporter: DocumentExporter {
     }
 
     /// Excel sheet names: ≤31 UTF-16 units and none of `: \ / ? * [ ]`.
-    private static func sanitizeSheetName(_ name: String) -> String {
+    static func sanitizeSheetName(_ name: String) -> String {
         let invalid = CharacterSet(charactersIn: ":\\/?*[]")
         // Map scalars (not characters) so multi-scalar grapheme clusters — flag
         // emoji, skin-tone modifiers, family sequences — survive intact; rebuilding
@@ -205,13 +205,13 @@ public struct XLSXExporter: DocumentExporter {
 
     // MARK: - Package parts
 
-    private static let rootRels = OOXMLPackageWriter.xmlDeclaration + """
+    static let rootRels = OOXMLPackageWriter.xmlDeclaration + """
     <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\
     <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>\
     </Relationships>
     """
 
-    private static func contentTypes(sheetCount: Int) -> String {
+    static func contentTypes(sheetCount: Int) -> String {
         var overrides = "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>"
         for i in 1...sheetCount {
             overrides += "<Override PartName=\"/xl/worksheets/sheet\(i).xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
@@ -223,7 +223,7 @@ public struct XLSXExporter: DocumentExporter {
         """
     }
 
-    private static func workbookXML(sheets: [(name: String, rows: [[String]])]) -> String {
+    static func workbookXML(sheets: [(name: String, rows: [[String]])]) -> String {
         var sheetTags = ""
         for (i, sheet) in sheets.enumerated() {
             sheetTags += "<sheet name=\"\(OOXMLPackageWriter.escapeAttribute(sheet.name))\" sheetId=\"\(i + 1)\" r:id=\"rId\(i + 1)\"/>"
@@ -235,7 +235,7 @@ public struct XLSXExporter: DocumentExporter {
         """
     }
 
-    private static func workbookRels(sheetCount: Int) -> String {
+    static func workbookRels(sheetCount: Int) -> String {
         var rels = ""
         for i in 1...sheetCount {
             rels += "<Relationship Id=\"rId\(i)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet\(i).xml\"/>"
@@ -267,7 +267,7 @@ public struct XLSXExporter: DocumentExporter {
     }
 
     /// 1-based column index to its spreadsheet letter (1 -> A, 27 -> AA).
-    private static func columnName(_ index: Int) -> String {
+    static func columnName(_ index: Int) -> String {
         var n = index
         var name = ""
         while n > 0 {

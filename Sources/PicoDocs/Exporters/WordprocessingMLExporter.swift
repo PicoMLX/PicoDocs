@@ -61,13 +61,21 @@ public struct WordprocessingMLExporter: DocumentExporter {
         let blocks = OfficeDocumentBlocks.parse(result)
         try Task.checkCancellation()
         guard !blocks.isEmpty else { throw PicoDocsError.emptyDocument }
+        return try package(result, blocks: blocks)
+    }
+
+    func package(_ result: ConverterResult, blocks: [MarkdownBlock], document: Authoring.Document? = nil) throws -> Data {
         let images = try Self.imageIndex(result.sections)
         try Task.checkCancellation()
         let builder = Builder(images: images, blocks: blocks, maximumDocumentBytes: maximumDocumentBytes)
         if let failure = builder.failure { throw failure }
-        for block in blocks {
+        for (index, block) in blocks.enumerated() {
             try Task.checkCancellation()
-            builder.append(block)
+            if let document, let special = document.special(index) {
+                builder.appendSpecial(special)
+            } else {
+                builder.append(block)
+            }
             if let failure = builder.failure { throw failure }
         }
         builder.finishRelationships()
@@ -75,11 +83,14 @@ public struct WordprocessingMLExporter: DocumentExporter {
 
         var pkg = try OOXMLPackageWriter()
         try pkg.addCoreProperties(result)
-        try pkg.addXML("[Content_Types].xml", OOXMLPackageWriter.withCoreContentType(Self.contentTypes(mediaExtensions: builder.mediaExtensions, hasNumbering: builder.usedNumbering)))
+        var types = OOXMLPackageWriter.withCoreContentType(Self.contentTypes(mediaExtensions: builder.mediaExtensions, hasNumbering: builder.usedNumbering))
+        var relationships = builder.relationships
+        try document?.addFurniture(&pkg, types: &types, relationships: &relationships)
+        try pkg.addXML("[Content_Types].xml", types)
         try pkg.addXML("_rels/.rels", OOXMLPackageWriter.withCoreRelationship(Self.rootRels))
-        try pkg.addXML("word/styles.xml", Self.stylesXML)
-        try pkg.addXML("word/document.xml", Self.documentXML(body: builder.body))
-        try pkg.addXML("word/_rels/document.xml.rels", Self.documentRels(builder.relationships))
+        try pkg.addXML("word/styles.xml", document?.styles(Self.stylesXML) ?? Self.stylesXML)
+        try pkg.addXML("word/document.xml", Self.documentXML(body: builder.body, section: document?.section ?? "<w:sectPr/>"))
+        try pkg.addXML("word/_rels/document.xml.rels", Self.documentRels(relationships))
         if builder.usedNumbering {
             try pkg.addXML("word/numbering.xml", Self.numberingXML(usedBullet: builder.usedBullet, orderedNumIds: builder.orderedNumIds, continuationNumID: builder.continuationNumID))
         }
@@ -355,6 +366,8 @@ public struct WordprocessingMLExporter: DocumentExporter {
         }
 
         private func nextRelID() -> String { relCounter += 1; return "rId\(relCounter)" }
+
+        func appendSpecial(_ xml: String) { body += markup(xml) }
 
         func append(_ block: MarkdownBlock) {
             guard checkCancellation() else { return }
@@ -715,7 +728,7 @@ public struct WordprocessingMLExporter: DocumentExporter {
         """
     }
 
-    private static func documentXML(body: String) -> String {
+    private static func documentXML(body: String, section: String = "<w:sectPr/>") -> String {
         OOXMLPackageWriter.xmlDeclaration + """
         <w:document \
         xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" \
@@ -723,7 +736,7 @@ public struct WordprocessingMLExporter: DocumentExporter {
         xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" \
         xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" \
         xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">\
-        <w:body>\(body)<w:sectPr/></w:body></w:document>
+        <w:body>\(body)\(section)</w:body></w:document>
         """
     }
 

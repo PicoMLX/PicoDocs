@@ -133,6 +133,9 @@ extension PowerPointTextEditor {
       guard size.attributes["cx"] == "12192000", size.attributes["cy"] == "6858000" else {
         throw Authoring.Failure.unsupported("Append requires a standard widescreen presentation")
       }
+      guard slide.plot == nil else {
+        throw Authoring.Failure.unsupported("Append a chart during creation")
+      }
       let page = try Authoring.canvases(.init([slide]), assets)[0]
       let path = try parts.newSlide(presentation, after: ids[ids.count - 1])
       parts.files[path] = Data(page.xml().utf8)

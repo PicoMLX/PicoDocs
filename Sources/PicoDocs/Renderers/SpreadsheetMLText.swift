@@ -94,3 +94,18 @@ enum SpreadsheetMLText {
         return output
     }
 }
+
+extension SpreadsheetMLText {
+    /// Preserve literal carriage returns through XML line-ending normalization.
+    static func literal(_ text: String) -> String {
+        OOXMLPackageWriter.escape(encode(text)).replacingOccurrences(of: "\r", with: "&#13;")
+    }
+
+    /// Attribute whitespace is otherwise collapsed to spaces by XML parsers.
+    static func attribute(_ text: String) -> String {
+        OOXMLPackageWriter.escapeAttribute(encode(text))
+            .replacingOccurrences(of: "\r", with: "&#13;")
+            .replacingOccurrences(of: "\n", with: "&#10;")
+            .replacingOccurrences(of: "\t", with: "&#9;")
+    }
+}
