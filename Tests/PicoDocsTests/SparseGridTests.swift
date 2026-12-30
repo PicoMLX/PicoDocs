@@ -56,6 +56,34 @@ struct SparseGridTests {
     #expect(try A.formulaTargets(in: deleted).last?.cached == 5)
   }
 
+  @Test(arguments: [true, false])
+  func restoreLastCell(removingRow: Bool) throws {
+    let input = try A.xlsx(.init([.init("Sales", rows: [[], [.empty, .number(9)]])]))
+    let source = try fixture.modify(
+      input, fixture.sheet, "<sheetData>", #"<dimension ref="B2:B2"/><sheetData>"#)
+    let removed = try fixture.change(
+      source, removingRow ? .removeRow(2) : .removeColumn(2), on: "Sales")
+    #expect(try cells(removed).isEmpty)
+    let values: [A.Cell] = [.empty, .number(9)]
+    let restored = try fixture.change(
+      removed, removingRow ? .insertRow(2, values) : .insertColumn(2, values), on: "Sales")
+    #expect(try cells(restored) == ["B2"])
+    #expect(try A.formulaTargets(in: restored).first?.cached == 9)
+  }
+
+  @Test func emptySheetData() throws {
+    let input = try example()
+    let xml = try AuthoringParts(input).xml(fixture.sheet)
+    let body = try xml.one("sheetData")
+    let blank = try fixture.modify(
+      input, fixture.sheet, xml.string(body.range), #"<dimension ref="A1:B2"/><sheetData/>"#)
+    for op in [
+      A.GridEdit.insertRow(2, [.empty, .number(4)]), .insertColumn(2, [.empty, .number(4)]),
+    ] {
+      #expect(try cells(fixture.change(blank, op, on: "Sales")) == ["B2"])
+    }
+  }
+
   @Test func oversizedProjectionAndMultiSelection() throws {
     let source = try example()
     for metadata in [

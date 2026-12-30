@@ -47,7 +47,7 @@ struct WorksheetIndex {
       default: break
       }
     }
-    guard cells.isEmpty, last > 0, right > 0 else { throw invalid }
+    guard cells.isEmpty else { throw invalid }
     let dimensions = xml.all("dimension")
     guard dimensions.count <= 1 else { throw invalid }
     dimension = dimensions.first
@@ -58,6 +58,7 @@ struct WorksheetIndex {
       last = max(last, region.rows.upperBound)
       right = max(right, region.columns.upperBound)
     }
+    guard last > 0, right > 0 else { throw invalid }
     try XLSXExporter.validateDimensions(rows: last, columns: right)
     height = last
     width = right
