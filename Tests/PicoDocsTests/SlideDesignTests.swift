@@ -43,3 +43,28 @@ struct SlideDesignTests {
     }
   }
 }
+
+extension SlideDesignTests {
+  @Test func singleSeriesLabelSurvivesEdits() throws {
+    let plot = A.Plot(
+      "Sales", labels: ["North", "South"], values: [1, 2], firstSeries: "Actual revenue")
+    let data = try A.pptx(.init([.init("Sales", plot: plot)]))
+    let first = try A.apply(
+      .pptx(.seriesValue(slide: 1, series: 1, point: 1, expected: 1, value: 3)), to: data)
+    let last = try A.apply(.pptx(.chartValue(slide: 1, point: 2, expected: 2, value: 5)), to: first)
+    for deck in [data, first, last] {
+      let parts = try AuthoringParts(deck)
+      let path = "ppt/charts/chart1.xml"
+      let xml = try PartXML(#require(parts.files[path]), textElements: ["v", "f"])
+      let label = try xml.one("c:tx", in: xml.one("c:ser"))
+      #expect(try xml.one("c:f", in: label).text == "'Series'!$B$1")
+      #expect(try xml.one("c:v", in: label).text == "Actual revenue")
+    }
+    let book = try #require(AuthoringParts(last).files["ppt/embeddings/data1.xlsx"])
+    #expect(try A.formulaTargets(in: book).compactMap(\.cached) == [3, 5])
+    let unnamed = try A.pptx(
+      .init([.init("Sales", plot: .init("Sales", labels: ["North"], values: [1]))]))
+    let xml = try AuthoringParts(unnamed).xml("ppt/charts/chart1.xml")
+    #expect(try xml.all("c:tx", in: xml.one("c:ser")).isEmpty)
+  }
+}

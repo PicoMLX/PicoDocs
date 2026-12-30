@@ -387,7 +387,10 @@ and cannot take a second master. See `BrandKit.formats`.
 For existing documents, use `OfficeTemplate.discover(in:format:)` to compile
 whole-field markers such as `{{client}}` from inspectable Word paragraphs,
 table cells, picture alt text, slide runs and worksheet labels. Keep each marker
-alone in one location. Discovery only scans editable targets. Verify the field
+alone in one location. Word picture fields verify the exact marker before
+replacement. Supply descriptive alt text without marker delimiters. Omitting
+alt text clears the filled marker. Ordinary picture edits keep existing
+descriptions by default. Discovery only scans editable targets. Verify the field
 list against the intended template before offering it to a model. Repeated
 names share a value. Add numeric or formula fields explicitly. Pass the original
 bytes and JSON such as `{"client":{"text":"Northwind"}}` to
