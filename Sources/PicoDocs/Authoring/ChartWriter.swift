@@ -44,6 +44,10 @@ struct ChartWriter {
       return
         "<c:\(kind)Ref><c:f>\(escape(reference))</c:f><c:\(kind)Cache>\(cache)</c:\(kind)Cache></c:\(kind)Ref>"
     }
+    // Apple importers may suppress both axes when tick-label position
+    // and axis visibility are left implicit.
+    let size = embedded ? 1600 : 1100
+    let labels = #"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="\#(size)"/></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>"#
     let extra =
       embedded ? #"<c:externalData r:id="data"><c:autoUpdate val="0"/></c:externalData>"# : ""
     return #"""
@@ -51,9 +55,9 @@ struct ChartWriter {
       <c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>\#(escape(chart.title))</a:t></a:r></a:p></c:rich></c:tx></c:title>
       <c:plotArea><c:layout/><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:order val="0"/><c:spPr>\#(Authoring.solid(theme.ink))</c:spPr>
       <c:cat>\#(points(chart.labels,"str"))</c:cat><c:val>\#(points(chart.values,"num"))</c:val></c:ser>
-      <c:dLbls><c:showVal val="1"/></c:dLbls><c:axId val="10"/><c:axId val="20"/></c:barChart>
-      <c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:crossAx val="20"/></c:catAx>
-      <c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:majorGridlines/><c:crossAx val="10"/><c:crossBetween val="between"/></c:valAx>
+      <c:dLbls>\#(labels)<c:showVal val="1"/></c:dLbls><c:axId val="10"/><c:axId val="20"/></c:barChart>
+      <c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/>\#(labels)<c:crossAx val="20"/></c:catAx>
+      <c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:tickLblPos val="nextTo"/>\#(labels)<c:crossAx val="10"/><c:crossBetween val="between"/></c:valAx>
       </c:plotArea><c:plotVisOnly val="1"/></c:chart>\#(extra)</c:chartSpace>
       """#
   }
