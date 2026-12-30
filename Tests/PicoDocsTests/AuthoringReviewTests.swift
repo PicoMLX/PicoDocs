@@ -27,8 +27,11 @@ struct AuthoringReviewTests {
         var parts = try AuthoringParts(source)
         let path = WordEditor.documentPath
         let xml = try AuthoringTests.part(source, path)
-        // Exercise the part limit without exceeding libxml2's single text-node limit.
-        let padding = String(repeating: String(repeating: " ", count: 1024 * 1024) + "<!--chunk-->", count: 16)
+        // Keep both the part and the individual paragraphs representative.
+        // Long inter-element whitespace can hit parser-specific lookahead limits.
+        let text = String(repeating: "Word paragraph. ", count: 1024)
+        let padding = String(repeating: "<w:p><w:r><w:t>" + text + "</w:t></w:r></w:p>", count: 1024)
+        #expect(padding.utf8.count > 16 * 1024 * 1024)
         parts.files[path] = Data(xml.replacingOccurrences(of: "<w:body>", with: "<w:body>" + padding).utf8)
         let result = try A.editWord(.append("end"), in: parts.data())
         #expect(try AuthoringTests.part(result, path).hasSuffix("</w:body></w:document>"))
