@@ -225,3 +225,21 @@ The corresponding JSON cell is `{"calculated":{"_0":"ROUND(A2*B2,2)","format":"c
 - ABS takes one expression. ROUND takes a value and a literal number of digits from -15 through 15. IF takes a numeric condition or comparison (=, <>, <, <=, >, >=) and two numeric expressions. Arithmetic errors in the unselected branch are ignored. All references in both branches must be valid and acyclic for automatic evaluation.
 - Supply explicit empty cells for blanks in referenced ranges. Automatic evaluation requires references inside the supplied grids. Unsupported functions, external workbooks, division by zero and nonfinite results produce errors. Literal text cells never execute as formulas.
 - The evaluator uses Double arithmetic and decimal rounding for ROUND. Results can differ from spreadsheet applications for extreme magnitudes and floating-point precision. Limits include 2,048 UTF-8 bytes per expression, 32 nesting levels, 100,000 cells per range, 512 pending dependencies in a chain, and workbook budgets of 16 MB of expression processing and two million reference visits across validation and evaluation. Formula cells are for XLSX creation. Structural grid edits and native Numbers generation still require literal inputs.
+
+### PowerPoint slide masters and templates
+
+Use an optional master for PPTX or create a reusable Office template with POTX. The ordinary PPTX API keeps its original behavior. Both use the presentation theme and local asset keys.
+
+~~~swift
+let master = Authoring.PowerPointMaster("Studio", footer: "PLANNING", logo: "mark")
+let deck = try Authoring.Presentation(markdown: "# Review\n\nBudget outlook")
+let file = try Authoring.pptx(deck, master: master, assets: assets)
+let template = try Authoring.potx(deck, master: master, assets: assets)
+let revised = try Authoring.apply(.pptx(.masterFooter(expected: "PLANNING", text: "APPROVED")), to: file)
+~~~
+
+~~~json
+{"format":"potx","master":{"name":"Studio","footer":"PLANNING"},"markdown":"# Review\n\nBudget outlook"}
+~~~
+
+The master carries one shared logo and footer. Title, section, title and text, and two-column slides use editable layout placeholders with inherited positions. Closing slides reuse the title layout. Rich media, custom compositions and appended canvases use the blank layout with independent shapes. Custom overlays can cover the master. Reserve the bottom 40 points for branding. The footer edit targets the original dedicated master shape in a generated PPTX. Arbitrary third-party template import is outside this API.

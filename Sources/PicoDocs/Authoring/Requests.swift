@@ -2,7 +2,7 @@ import Foundation
 
 extension Authoring {
   public enum Format: String, Codable, Sendable {
-    case docx, xlsx, pptx, pdf, keyx, pages, numbers, key
+    case docx, xlsx, pptx, potx, pdf, keyx, pages, numbers, key
     case txt, md, html, json, xml, csv, tsv, rtf
   }
   public struct Capability: Codable, Sendable {
@@ -20,11 +20,12 @@ extension Authoring {
     var result: [Capability] = [
       .init(.docx, create: ["document", "markdown"], edit: ["replace", "append", "paragraph", "insertAfter", "removeParagraph", "cell"]),
       .init(.xlsx, create: ["workbook", "markdown"], edit: ["literalCell", "literalGrid"]),
+      .init(.potx, create: ["presentation", "markdown"]),
       .init(
         .pptx, create: ["presentation", "markdown"],
         edit: [
           "replace", "move", "duplicate", "remove", "append", "picture", "replacePicture", "cell",
-          "notes",
+          "notes", "masterFooter",
         ]),
       .init(
         .keyx, create: ["presentation", "markdown"],
@@ -61,12 +62,24 @@ extension Authoring {
   public struct Request: Codable, Sendable {
     public var format: Format
     public var content: Content
-    public init(_ format: Format, _ content: Content) {
+    public var master: PowerPointMaster?
+    public init(_ format: Format, _ content: Content, master: PowerPointMaster? = nil) {
+      self.master = master
       self.format = format
       self.content = content
     }
   }
   public static func create(_ request: Request, assets: Assets = [:]) throws -> Data {
+    if request.master != nil || request.format == .potx {
+      let deck: Presentation
+      switch request.content {
+      case .presentation(let p): deck = p
+      case .markdown(let text): deck = try .init(markdown:text)
+      default: throw Failure.invalid("Use a presentation or Markdown for PowerPoint masters")
+      }
+      guard [.pptx,.potx].contains(request.format) else { throw Failure.invalid("Use a PowerPoint master with PPTX or POTX") }
+      return try powerPoint(deck,assets:assets,master:request.master ?? .init(),template: request.format == .potx)
+    }
     switch (request.format, request.content) {
     case (let format, .source(let value)):
       return try source(value, as: format)
@@ -156,12 +169,13 @@ extension Authoring {
 
 extension Authoring.Request {
   private enum Field: String, CodingKey {
-    case format, source, document, workbook, presentation, markdown, nativeTemplate
+    case format, master, source, document, workbook, presentation, markdown, nativeTemplate
   }
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: Field.self)
     format = try values.decode(Authoring.Format.self, forKey: .format)
-    let keys = values.allKeys.filter { $0 != .format }
+    master = try values.decodeIfPresent(Authoring.PowerPointMaster.self, forKey: .master)
+    let keys = values.allKeys.filter { $0 != .format && $0 != .master }
     guard keys.count == 1, let key = keys.first else {
       throw Authoring.Failure.invalid(
         "Include exactly one of document, workbook, presentation, markdown, source or nativeTemplate"
@@ -176,12 +190,13 @@ extension Authoring.Request {
     case .presentation:
       content = .presentation(try values.decode(Authoring.Presentation.self, forKey: key))
     case .markdown: content = .markdown(try values.decode(String.self, forKey: key))
-    case .format: throw Authoring.Failure.invalid("Missing content")
+    case .format, .master: throw Authoring.Failure.invalid("Missing content")
     }
   }
   public func encode(to encoder: Encoder) throws {
     var values = encoder.container(keyedBy: Field.self)
     try values.encode(format, forKey: .format)
+    try values.encodeIfPresent(master, forKey: .master)
     switch content {
     case .source(let text): try values.encode(text, forKey: .source)
     case .nativeTemplate(let t): try values.encode(t, forKey: .nativeTemplate)
