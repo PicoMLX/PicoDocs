@@ -26,7 +26,6 @@ struct GridChart {
     let series = xml.elements.filter { $0.name == "ser" }
     guard (1...32).contains(series.count), xml.elements.last?.name == "chartSpace",
       xml.elements.last?.namespace == Self.namespace,
-      xml.elements.filter({ $0.name == "f" }).count == 2 * series.count,
       !xml.elements.contains(where: {
         [
           "externalData", "pivotSource", "multiLvlStrRef", "numLit", "strLit", "extLst",
@@ -36,25 +35,46 @@ struct GridChart {
     else { throw invalid }
 
     var edits: [Splice] = []
+    var formulas = 0
+    var indices = Set<UInt32>()
+    var orders = Set<UInt32>()
     for item in series {
       try Task.checkCancellation()
+      let index = try xml.one(item.qualified("idx"), in: item)
+      let order = try xml.one(item.qualified("order"), in: item)
+      guard item.namespace == Self.namespace,
+        let id = index.attributes["val"].flatMap(UInt32.init), indices.insert(id).inserted,
+        let position = order.attributes["val"].flatMap(UInt32.init),
+        orders.insert(position).inserted
+      else { throw invalid }
+      let titles = xml.all(item.qualified("tx"), in: item)
+      guard titles.count <= 1 else { throw invalid }
+      if let title = titles.first, !xml.all(title.qualified("strRef"), in: title).isEmpty {
+        _ = try rewrite(title, kind: "str", xml: xml, edits: &edits, heading: true)
+        formulas += 1
+      }
       let category = try xml.one(item.qualified("cat"), in: item)
       let values = try xml.one(item.qualified("val"), in: item)
       let labels = try rewrite(category, kind: "str", xml: xml, edits: &edits)
       let numbers = try rewrite(values, kind: "num", xml: xml, edits: &edits)
-      guard labels == numbers else { throw invalid }
+      guard labels == numbers else {
+        throw Authoring.Failure.unsupported(
+          "Chart categories and values must cover the same rows before and after the edit")
+      }
+      formulas += 2
     }
+    guard xml.elements.filter({ $0.name == "f" }).count == formulas else { throw invalid }
     if !edits.isEmpty { try parts.patch(path, edits) }
   }
 
   private struct Span: Equatable {
     let sheet: Int
-    let first, last: Int
+    let original, updated: ClosedRange<Int>
   }
 
   private mutating func rewrite(
     _ parent: Element, kind: String, xml: PartXML,
-    edits: inout [Splice]
+    edits: inout [Splice], heading: Bool = false
   ) throws -> Span {
     let invalid = Self.invalid
     let ref = try xml.one(parent.qualified(kind + "Ref"), in: parent)
@@ -82,9 +102,10 @@ struct GridChart {
     }
     let refs = formula.text[formula.text.index(after: bang)...].components(separatedBy: ":")
     guard let s = book.sheets.firstIndex(where: { $0.name.lowercased() == name.lowercased() }),
-      refs.count == 2,
+      refs.count == (heading ? 1 : 2),
       let a = SpreadsheetCellAddress(reference: refs[0].replacingOccurrences(of: "$", with: "")),
-      let b = SpreadsheetCellAddress(reference: refs[1].replacingOccurrences(of: "$", with: "")),
+      let b = SpreadsheetCellAddress(
+        reference: refs[refs.count - 1].replacingOccurrences(of: "$", with: "")),
       a.column == b.column, a.row <= b.row, points.count == Int(b.row - a.row) + 1
     else { throw invalid }
     let source = book.sheets[s].rows
@@ -97,19 +118,28 @@ struct GridChart {
       return (fixedColumn ? "$" : "") + XLSXExporter.columnName(col) + (fixedRow ? "$" : "")
         + String(row)
     }
-    guard refs[0] == cell(refs[0], start), refs[1] == cell(refs[1], end) else { throw invalid }
-    let original = Span(sheet: s, first: start, last: end)
+    guard refs[0] == cell(refs[0], start), heading || refs[1] == cell(refs[1], end) else {
+      throw invalid
+    }
+    let original = start...end
     if shift.sheet == s {
       let n = shift.index
       if shift.rows {
-        let oldHeight = source.count - shift.delta
+        let oldHeight = shift.oldHeight
         guard end <= oldHeight else { throw invalid }
         if shift.delta > 0 {
           // Extend a full data series at either edge, keeping its header out.
-          if n < start || (n == start && !(start == 2 && end == oldHeight)) {
+          let fullData =
+            !heading
+            && ((start == 2 && end == oldHeight)
+              || shift.tables.contains {
+                $0.columns.contains(col) && $0.rows.lowerBound + 1 == start
+                  && $0.rows.upperBound == end
+              })
+          if n < start || (n == start && !fullData) {
             start += 1
             end += 1
-          } else if n <= end || (end == oldHeight && n == end + 1) {
+          } else if !heading && (n <= end || (end == oldHeight && n == end + 1)) {
             end += 1
           }
         } else if n < start {
@@ -127,7 +157,7 @@ struct GridChart {
       }
     }
     guard end <= source.count, col <= 16_384 else { throw invalid }
-    let next = prefix + cell(refs[0], start) + ":" + cell(refs[1], end)
+    let next = prefix + cell(refs[0], start) + (heading ? "" : ":" + cell(refs[1], end))
     if next != formula.text {
       edits.append(.init(range: formula.body, replacement: OOXMLPackageWriter.escape(next)))
     }
@@ -170,6 +200,6 @@ struct GridChart {
           range: firstPoint.range.lowerBound..<lastPoint.range.upperBound,
           replacement: replacement))
     }
-    return original
+    return Span(sheet: s, original: original, updated: start...end)
   }
 }

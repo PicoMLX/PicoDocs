@@ -353,3 +353,11 @@ Totals, header selectors, special-character escapes, multi-column selectors, arr
 The `sparseGrid` capability uses explicit one-based row numbers and A1 cell addresses. Insertions take the entire logical row or column, counting gaps from A1 through the furthest stored coordinate or declared dimension. Use `.empty` to leave a gap. Missing rows are materialized only when the inserted column supplies content. Existing row heights, cell formatting, formulas, simple selections and frozen headers move with the grid.
 
 For example, to insert column C on a worksheet with data only in B2 and D7, pass seven values, including blanks for any positions to leave empty. The original D7 becomes E7. Unordered or duplicate cells, missing addresses, merges and multi-cell selections are unsupported. The editor limits the logical projection to one million cells and 100,000 rows.
+
+### Multi-series Excel charts
+
+For a native clustered column chart, set `chart: .init("Quarterly revenue", labels: 1, values: 2, additionalValues: [3, 4])`. Use one-based worksheet columns and put short text titles in row 1. Each series links its legend entry to its header. Creation supports up to six numeric series with 1–1,000 text categories. Single-series requests keep the existing API and appearance.
+
+`multiSeriesGrid` supports editing up to 32 paired vertical series per existing chart with complete caches. The editor follows linked single-cell titles, values and categories, and retains series order, colors and legend settings. It rejects deletion of a plotted column, a linked title cell or the final point. Numeric category axes, discontinuous data, per-point overrides, unsupported references and external sources are outside this subset.
+
+The test fixtures `openpyxl-sparse.xlsx` and `xlsxwriter-markets.xlsx` were generated independently with openpyxl and XlsxWriter. The latter combines two chart series, shared strings, omitted rows and structured formulas. Set `PICODOCS_SAMPLE_DIRECTORY` to an existing directory and run `swift test --filter MultiSeriesGridTests` to write an edited copy and a newly created chart workbook.

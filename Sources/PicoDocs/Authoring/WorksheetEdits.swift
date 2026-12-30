@@ -4,6 +4,8 @@ import ZIPFoundation
 struct GridShift {
   let sheet, index, delta: Int
   let rows: Bool
+  let oldHeight: Int
+  var tables: [GridRegion] = []
 }
 
 extension XLSXCellEditor {
@@ -106,11 +108,13 @@ extension XLSXCellEditor {
     guard let sheet = package.sheets.firstIndex(where: { $0.partPath == part }) else {
       throw unsupported
     }
-    let shift = GridShift(sheet: sheet, index: index, delta: delta, rows: rowChange)
+    var shift = GridShift(
+      sheet: sheet, index: index, delta: delta, rows: rowChange, oldHeight: grid.height)
     var changes = try shift.sheetMetadata(xml, width: width, height: grid.height)
     let tables = try shift.updateTables(
       linked.tables[part] ?? [], parts: &parts, width: width,
       height: grid.height, values: values, source: xml, shared: shared)
+    shift.tables = tables.regions
     if let drawing = linked.drawings[part] {
       try shift.moveChartAnchors(drawing, parts: &parts)
     }
