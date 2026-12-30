@@ -1,4 +1,5 @@
 import Foundation
+
 #if canImport(ImageIO)
   import ImageIO
 #endif
@@ -101,6 +102,23 @@ public enum Authoring {
   public struct Slide: Codable, Sendable {
     public enum Layout: String, Codable, Sendable {
       case title, section, text, textImage, twoColumns, comparison, table, closing, blank
+      case agenda, metrics, timeline, gallery, quote
+    }
+    /// Semantic content, in reading order. Gallery images are keys in the caller's asset map.
+    public struct Entry: Codable, Sendable {
+      public var title: String
+      public var detail, value, image: String?
+      public var fit: Picture.Fit?
+      public init(
+        _ title: String, detail: String? = nil, value: String? = nil, image: String? = nil,
+        fit: Picture.Fit? = nil
+      ) {
+        self.title = title
+        self.detail = detail
+        self.value = value
+        self.image = image
+        self.fit = fit
+      }
     }
     public var title: String
     public var layout: Layout?
@@ -110,10 +128,11 @@ public enum Authoring {
     public var notes, background: String?
     public var shapes: [Shape]?
     public var plot: Plot?
+    public var entries: [Entry]?
     public init(
       _ title: String, layout: Layout? = nil, body: String? = nil, second: String? = nil,
       rows: [[String]]? = nil, image: Picture? = nil, notes: String? = nil,
-      background: String? = nil, shapes: [Shape]? = nil, plot: Plot? = nil
+      background: String? = nil, shapes: [Shape]? = nil, plot: Plot? = nil, entries: [Entry]? = nil
     ) {
       self.title = title
       self.layout = layout
@@ -125,6 +144,7 @@ public enum Authoring {
       self.background = background
       self.shapes = shapes
       self.plot = plot
+      self.entries = entries
     }
   }
   public struct Presentation: Codable, Sendable {
@@ -211,7 +231,8 @@ public enum Authoring {
         if let source = CGImageSourceCreateWithData(bytes as CFData, nil),
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
           let orientation = properties[kCGImagePropertyOrientation as String] as? Int,
-          (5...8).contains(orientation) {
+          (5...8).contains(orientation)
+        {
           ratio = h / w
         } else {
           ratio = w / h

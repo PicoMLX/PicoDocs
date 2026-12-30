@@ -148,8 +148,8 @@ extension PowerPointTextEditor {
       else { throw EditError.unsupportedPresentation }
       parts.files[Self.rels(path)] = Data(
         AuthoringParts.relationships(AuthoringParts.link("layout", "slideLayout", target)).utf8)
-      for item in page.items {
-        if case .picture(let media, _) = item { try parts.attach(media, path, "picture") }
+      for (index, item) in page.items.enumerated() {
+        if case .picture(let media, _) = item { try parts.attach(media, path, Authoring.Canvas.pictureLink(index)) }
       }
       if let notes = slide.notes { try parts.setNotes(notes, path) }
     case .picture(let index, let image):

@@ -85,7 +85,7 @@ public struct PPTXExporter: DocumentExporter {
             var relationships = SlideRelationships(packageBudget: packageBudget)
             try addXML("ppt/slides/slide\(i + 1).xml", try slide.canvas?.xml() ?? Self.slideXML(slide, fragmentSlides: fragmentSlides, relationships: &relationships))
             var extraRels = relationships.xml
-            for item in slide.canvas?.items ?? [] {
+            for (index, item) in (slide.canvas?.items ?? []).enumerated() {
                 if case let .chart(_, plot) = item {
                     extraRels += try plot.install(in: &pkg, types: &types, number: i + 1)
                 }
@@ -94,8 +94,9 @@ public struct PPTXExporter: DocumentExporter {
                     try pkg.addData("ppt/media/\(media.name)", media.asset.data)
                 }
                 let target = "../media/" + media.name
-                try packageBudget.reserveRelationship(id: "picture", suffix: "image", target: target)
-                extraRels += #"<Relationship Id="picture" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="\#(target)"/>"#
+                let link = Authoring.Canvas.pictureLink(index)
+                try packageBudget.reserveRelationship(id: link, suffix: "image", target: target)
+                extraRels += #"<Relationship Id="\#(link)" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="\#(target)"/>"#
             }
             if let notes = slide.notes {
                 var noteRelationships = SlideRelationships(packageBudget: packageBudget, notes: true)

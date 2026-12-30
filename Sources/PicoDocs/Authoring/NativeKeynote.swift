@@ -14,7 +14,7 @@ extension Authoring {
       let slide = slides[index]
       try Task.checkCancellation()
       guard [.title, .text, .section, .closing, .blank].contains(slide.layout ?? .text),
-        slide.image == nil, slide.second == nil, slide.rows == nil, slide.plot == nil,
+        slide.entries == nil, slide.image == nil, slide.second == nil, slide.rows == nil, slide.plot == nil,
         slide.shapes?.isEmpty != false, slide.background == nil
       else {
         throw Failure.unsupported(

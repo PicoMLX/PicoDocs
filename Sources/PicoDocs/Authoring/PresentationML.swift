@@ -44,13 +44,15 @@ extension Authoring.Canvas {
       .replacingOccurrences(of: "\"Calibri Light\"", with: "\"\(theme.heading)\"")
       .replacingOccurrences(of: "\"Calibri\"", with: "\"\(theme.body)\"")
   }
+  // The same item index is used for the shape and its slide-local relationship.
+  static func pictureLink(_ index: Int) -> String { "picture\(index)" }
   func xml() -> String {
     var body = ""
     for (index, item) in items.enumerated() {
       let id = index + 2
       switch item {
       case .picture(let media, let placement):
-        body += Authoring.pictureXML(media, placement, id: id, link: "picture")
+        body += Authoring.pictureXML(media, placement, id: id, link: Self.pictureLink(index))
       case .box(let f, let fill, let text, let font, let size, let color, let bold):
         body += """
           <p:sp><p:nvSpPr><p:cNvPr id="\(id)" name="\(bold ? "Heading":"Shape") \(id)"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>

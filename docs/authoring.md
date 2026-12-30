@@ -27,6 +27,22 @@ let simple = try Authoring.pptx(.init(markdown: "# Title\n\n## Details\n\n- One"
 
 The renderer uses a 960 × 540 point canvas with semantic layouts on a shared Office master. Choose title, section, closing, text, textImage, twoColumns (body and second), comparison, table or blank. Supply overlay shapes or an explicit picture frame in points. Cover crops around the center and contain preserves the entire picture. Use PNG or JPEG with upright pixels. Assets are header-checked, not fully decoded by the OOXML writer. Text is plain Unicode. The simple Markdown initializer flattens inline styles and lists. The existing Markdown exporter remains available for native list and hyperlink semantics.
 
+Five additional layouts work in PPTX, Keynote X and slide PDFs. Each entry has a title and optional detail. Text and pictures remain editable in the presentation formats.
+
+| Layout | Input |
+|---|---|
+| agenda | 2–5 entries, numbered automatically |
+| metrics | 2–4 entries, each with a display value such as "42%" |
+| timeline | 2–5 entries, with optional dates or phase labels in value |
+| gallery | 2–3 entries, each with a local image key and an editable caption. Override automatic cropping with fit set to contain or cover |
+| quote | Put the quotation in body and the attribution in title. An optional image fills the right column when fit is cover. |
+
+```json
+{"format":"pptx","presentation":{"slides":[{"title":"Pilot outcomes","layout":"metrics","entries":[{"title":"Time saved","value":"40 min","detail":"Per team each day"},{"title":"Adoption","value":"86%"}]},{"title":"Rollout","layout":"timeline","entries":[{"title":"Pilot","value":"June"},{"title":"Launch","value":"July"}]}]}}
+```
+
+For a complete five-slide example, set `PICODOCS_OFFICE_EXAMPLES` to an existing directory on macOS and run `swift test --filter AuthoringLayoutTests`. This replaces the Layouts files and example images in that directory.
+
 Themes use six-digit RGB colors. Start from grove, coast or plum. Text fitting estimates wrap and rejects excessive content. Fonts and final line breaks depend on the viewer.
 
 ## PowerPoint edits
