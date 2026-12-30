@@ -130,6 +130,27 @@ struct AuthoringFormulaEditTests {
       [.init(sheet: "Quotes", cell: "B1", expected: .number(5), value: .number(8))], in: data)
     #expect(try A.formulaTargets(in: result).last?.cached == 240)
   }
+  @Test func projectedBlanks() throws {
+    let book = A.Workbook([.init("Data", rows: [[.number(2), .calculated("A1+C1"), .empty]])])
+    let source = try A.xlsx(book)
+    let data = try A.editFormulas(
+      [.init(sheet: "Data", cell: "A1", expected: .number(2), value: .number(3))], in: source)
+    #expect(try A.formulaTargets(in: data).last?.cached == 3)
+    #expect(try AuthoringParts(data).xml(path).all("c").count == 2)
+    let range = try A.editFormulas(
+      [
+        .init(
+          sheet: "Data", cell: "B1", expected: .formula("A1+C1"), value: .formula("SUM(A1,A2:D20)"))
+      ], in: data)
+    #expect(try A.formulaTargets(in: range).last?.cached == 3)
+    #expect(throws: A.Failure.self) {
+      try A.editFormulas(
+        [
+          .init(
+            sheet: "Data", cell: "B1", expected: .formula("A1+C1"), value: .formula("XFD100000"))
+        ], in: data)
+    }
+  }
   @Test func unusedEmptyTab() throws {
     let original = try A.xlsx(
       .init([

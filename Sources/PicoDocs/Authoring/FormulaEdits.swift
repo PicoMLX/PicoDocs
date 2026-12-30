@@ -277,7 +277,7 @@ private struct FormulaDocument {
     guard pending.isEmpty else {
       throw Failure.invalid("Select an existing numeric or formula cell")
     }
-    let snapshot = try book.resolvingFormulas()
+    let snapshot = try book.resolvingStoredFormulas()
     var edits: [[Splice]] = Array(repeating: [], count: book.sheets.count)
     for item in locations {
       let a = item.address
