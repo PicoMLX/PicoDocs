@@ -13,6 +13,11 @@ extension Authoring.EditPlan {
     case .docx:
       let word: [Authoring.WordEdit] = [
         .insertAfter(paragraph: 1, expected: "Draft", text: "Next"),
+        .richParagraph(paragraph: 1, expected: "A", runs: [.init("B", bold: true)]),
+        .comment(paragraph: 1, expected: "A", author: "Me", text: "Check"),
+        .footnote(paragraph: 1, expected: "A", text: "Source"),
+        .revision(paragraph: 1, expected: "A", author: "Me", text: "B"),
+        .contents(title: "Contents"),
         .style(paragraph: 1, expected: "Draft", style: "Heading1"),
         .header(expected: "Draft", text: "Final"), .footer(expected: "Draft", text: "Final"),
         .replace(find: "Draft", with: "Final"), .append("Next"),
