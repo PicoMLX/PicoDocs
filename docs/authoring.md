@@ -91,7 +91,7 @@ Encode edits as `Authoring.Edit`, then call `Authoring.apply(_:to:assets:)` with
 
 ### Reproduce the examples on macOS
 
-Set `PICODOCS_SAMPLE_DIRECTORY` to an existing output directory and run `swift test --filter AuthoringExample`. This opt-in test writes seven sample files and replaces same-named files in that directory. The test draws its own two illustration assets and round-trips each Swift request through JSON before calling the public API. Prices are illustrative. The .keyx variant omits the native chart slide. The library never writes to the sample directory itself.
+Set `PICODOCS_SAMPLE_DIRECTORY` to an existing output directory and run `swift test --filter AuthoringExample`. This opt-in test writes the Office, PDF, Keynote X and text samples, Decision.json and both PNG assets and replaces same-named files in that directory. The test draws its own two illustration assets and round-trips each Swift request through JSON before calling the public API. Prices are illustrative. The .keyx variant omits the native chart slide. The library never writes to the sample directory itself.
 
 ### Experimental native templates
 
@@ -114,3 +114,17 @@ Real fixtures exercise Unicode edits in Pages and Keynote and edits to a named t
 Where PDFKit is available, use `Authoring.apply(.pdf(.move(page: 3, to: 1)), to: bytes)`. All positions are one-based. Move uses the final page index. Duplicate inserts immediately after the original. Insert adds every page of a named PDF asset before the target position, with count + 1 for append. Remove must leave one page. Rotate accepts signed multiples of 90 degrees up to 270. Note adds a text annotation near the upper right of the unrotated crop box.
 
 The editor checks page counts and bounds, caps files at 64 MiB and 1,000 pages, and rejects encrypted documents and catalogs with forms, permissions, open actions or portfolios. It reopens output after serialization. PDFKit rewrites the file and may change navigation, metadata and unsupported objects. Use ordinary unsigned PDFs, keep originals and treat output as untrusted. This API does not sanitize, redact or replace content-stream text. Edit the source model and regenerate a PDF to revise the body.
+
+### Text files
+
+Pass `{"format":"md","source":"# Inventory\n"}` for exact UTF-8 content or `{"format":"txt","markdown":"# Inventory"}` to render Markdown. Use `Authoring.apply(.text(format: .csv, change: .cell(row: 2, column: 1, expected: "A", value: "B")), to: data)` for edits.
+
+| Extension | Create from | Edit |
+| --- | --- | --- |
+| txt, md, html | source or Markdown | unique literal replacement, append |
+| xml | UTF-8 XML or Markdown | source changes with XML validation and DTD rejection |
+| json | JSON source | source changes with JSON validation |
+| csv, tsv | delimited source or one Markdown table | one-based cell patch with expected value, append records |
+| rtf | Markdown where AppKit or UIKit is present | experimental plain ASCII search within one top-level body run and Unicode replacement or paragraph append |
+
+The UTF-8 paths preserve an existing BOM and bytes outside the edit. Source edits operate on the underlying markup. Supply your own escaping and newlines. Source HTML is opaque untrusted data and should never be served as trusted web content. Markdown HTML export rejects image references. XML and JSON syntax checks do not validate a schema. Delimited files use double-quote escaping, rectangular rows and at most 250,000 fields. Formula-like cells are rejected as a precaution. Prefer typed XLSX literals for spreadsheet consumers. Input and output text are capped at 8 MB, Markdown input at 4 MB. RTF patches accept simple documents up to 4 MB without fields, pictures or embedded objects. Keep originals.

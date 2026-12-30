@@ -3,6 +3,7 @@ import Foundation
 extension Authoring {
   public enum Format: String, Codable, Sendable {
     case docx, xlsx, pptx, pdf, keyx, pages, numbers, key
+    case txt, md, html, json, xml, csv, tsv, rtf
   }
   public struct Capability: Codable, Sendable {
     public let format: Format
@@ -42,6 +43,7 @@ extension Authoring {
       #endif
       result.append(.init(.pdf, create: ["document", "presentation", "markdown"], edit: edits))
     #endif
+    result += textCapabilities
     return result
   }
   public enum Content: Codable, Sendable {
@@ -49,6 +51,7 @@ extension Authoring {
     case workbook(Workbook)
     case presentation(Presentation)
     case markdown(String)
+    case source(String)
     case nativeTemplate(NativeTemplate)
   }
   public struct Request: Codable, Sendable {
@@ -61,6 +64,8 @@ extension Authoring {
   }
   public static func create(_ request: Request, assets: Assets = [:]) throws -> Data {
     switch (request.format, request.content) {
+    case (let format, .source(let value)):
+      return try source(value, as: format)
     case (let format, .nativeTemplate(let template)):
       return try instantiate(template, format: format, assets: assets)
     case (.docx, .document(let doc)): return try docx(doc, assets: assets)
@@ -76,6 +81,7 @@ extension Authoring {
       case (.pdf, .markdown(let value)):
         return try pdf(document: .init(markdown: value), assets: assets)
     #endif
+    case (let format, .markdown(let input)): return try renderText(input, as: format)
     default:
       throw Failure.unsupported(
         "Check Authoring.capabilities for valid \(request.format.rawValue) inputs")
@@ -100,6 +106,7 @@ extension Authoring {
     return try create(request, assets: assets)
   }
   public enum Edit: Codable, Sendable {
+    case text(format: Format, change: TextChange)
     case pdf(PDFEdit)
     case native([NativeEdit])
     case docx(WordEdit)
@@ -110,6 +117,7 @@ extension Authoring {
   }
   public static func apply(_ edit: Edit, to data: Data, assets: Assets = [:]) throws -> Data {
     switch edit {
+    case .text(let format, let change): return try editText(change, in: data, format: format)
     case .pdf(let op): return try editPDF(op, in: data, assets: assets)
     case .native(let changes): return try editNative(changes, in: data)
     case .docx(let change): return try editWord(change, in: data)
@@ -137,7 +145,7 @@ extension Authoring {
 
 extension Authoring.Request {
   private enum Field: String, CodingKey {
-    case format, document, workbook, presentation, markdown, nativeTemplate
+    case format, source, document, workbook, presentation, markdown, nativeTemplate
   }
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: Field.self)
@@ -145,9 +153,11 @@ extension Authoring.Request {
     let keys = values.allKeys.filter { $0 != .format }
     guard keys.count == 1, let key = keys.first else {
       throw Authoring.Failure.invalid(
-        "Include exactly one of document, workbook, presentation, markdown or nativeTemplate")
+        "Include exactly one of document, workbook, presentation, markdown, source or nativeTemplate"
+      )
     }
     switch key {
+    case .source: content = .source(try values.decode(String.self, forKey: key))
     case .nativeTemplate:
       content = .nativeTemplate(try values.decode(Authoring.NativeTemplate.self, forKey: key))
     case .document: content = .document(try values.decode(Authoring.Document.self, forKey: key))
@@ -162,6 +172,7 @@ extension Authoring.Request {
     var values = encoder.container(keyedBy: Field.self)
     try values.encode(format, forKey: .format)
     switch content {
+    case .source(let text): try values.encode(text, forKey: .source)
     case .nativeTemplate(let t): try values.encode(t, forKey: .nativeTemplate)
     case .document(let d): try values.encode(d, forKey: .document)
     case .workbook(let b): try values.encode(b, forKey: .workbook)
