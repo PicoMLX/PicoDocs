@@ -7,6 +7,7 @@ extension Authoring {
     case code(String)
     /// Explicit markers retain non-one starts and restarts from Markdown.
     case list([String], ordered: Bool = false, numbers: [Int]? = nil)
+    case nestedList([ListItem])
     case table([[String]])
     case image(String)
     case pageBreak, sectionBreak
@@ -36,9 +37,12 @@ extension Authoring {
           case .code(let text): return .code(text)
           case .table(let rows): return .table(rows)
           case .list(let list):
-            let lines = list.paragraphs()
-            let markers = lines.enumerated().map { $0.element.number ?? $0.offset + 1 }
-            return .list(lines.map(\.text), ordered: list.ordered, numbers: list.ordered ? markers : nil)
+            if list.items.contains(where: { $0.content.count > 1 }) {
+              return .nestedList(list.items.map(ListItem.init))
+            }
+            return .list(
+              list.texts, ordered: list.ordered,
+              numbers: list.ordered ? list.items.compactMap(\.number) : nil)
           case .blockquote(let lines): return .paragraph(lines.joined(separator: "\n"))
           case .rule: return .pageBreak
           }
@@ -80,6 +84,8 @@ extension Authoring {
             guard row.count == first.count else { throw Failure.invalid("Ragged table") }
             try row.forEach(admit)
           }
+        case .nestedList(let entries):
+          _ = try Authoring.nestedList(entries, admit: admit)
         case .list(let lines, let ordered, let numbers):
           if let numbers {
             guard ordered, numbers.count == lines.count,
@@ -113,6 +119,7 @@ extension Authoring {
             items: lines.enumerated().map {
               .init(number: ordered ? (numbers?[$0.offset] ?? $0.offset + 1) : nil, text: $0.element)
             }))
+      case .nestedList(let entries): return .list(try nestedList(entries))
       case .table(let rows): return .table(rows)
       case .image(let key):
         guard let image = media[key] else { throw Failure.invalid("Missing asset") }
