@@ -412,16 +412,7 @@ private struct FormulaDocument {
     {
       references = try TableReferences(parts, package: package)
     }
-    if uses1904 {
-      for item in locations {
-        let a = item.address
-        if case .calculated(let formula, _) = book.sheets[a.sheet].rows[a.row][a.column],
-          ["DATE(", "YEAR(", "MONTH(", "DAY("].contains(where: formula.contains) {
-          throw Failure.unsupported("Date formulas require the Excel 1900 date system")
-        }
-      }
-    }
-    let snapshot = try book.resolvingStoredFormulas(tables: references)
+    let snapshot = try book.resolvingStoredFormulas(tables: references, uses1904: uses1904)
     var edits: [[Splice]] = Array(repeating: [], count: book.sheets.count)
     for item in locations {
       let a = item.address

@@ -37,6 +37,7 @@ struct LocalFormula {
   private let origin: Address
   private let tables: TableReferences
   private let tableOnly: Bool
+  var uses1904 = false
   private let lookup: Lookup
   private var calculating: Bool
   private var i = 0
@@ -294,6 +295,7 @@ struct LocalFormula {
     case .conditionalSum, .conditionalCount, .conditionalAverage, .sumProduct, .xlookup:
       return try rangeFunction(function, depth: depth)
     case .date, .year, .month, .day:
+      guard !uses1904 else { throw Failure.unsupported("Date formulas require the Excel 1900 date system") }
       return try dateFunction(function, depth: depth)
     case .conditional:
       let choose = try condition(depth)
