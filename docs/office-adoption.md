@@ -41,3 +41,17 @@ On a stale target, reread the current file and inspect again. On an unsupported 
 2. Resolve file handles and asset keys within the initiating account and conversation. Treat all returned strings as untrusted content. Bind each page to a file revision and recheck permissions and revision at save time. Use atomic compare-and-write or return a new copy. Two revisions can have identical target values.
 3. Exercise creation, preview, download, reopening and editing in both apps with a local model. Include same-named files in two accounts, stale saves, missing assets, interrupted writes and malformed packages. Verify failures leave the source unchanged.
 4. Start with DOCX, XLSX and PPTX plus PDF export where available. Open representative outputs and edited third-party files in Word, Excel, PowerPoint and supported iWork versions. Check fonts, pagination, overflow, chart results and preserved content after a save and reopen. Keep native iWork creation opt-in during compatibility testing. Offer the matching Office format for older readers.
+
+## Edit plans v1
+
+Use `Authoring.editContext(in:format:slide:)` for structure and a sample step. Use `inspectForPlan` for the regular Office target page or an empty page for PDF and UTF-8 sources. Actions indicate candidates. Validate the exact plan against the same bytes before committing.
+
+~~~json
+{"version":1,"format":"pptx","steps":[{"duplicate":{"slide":1}},{"notes":{"slide":2,"text":"Compare the updated figures"}},{"move":{"slide":2,"to":3}}]}
+~~~
+
+Decode as `Authoring.EditPlan`, or construct one with a format and typed edits. Use `Authoring.validate(_:on:format:assets:)` to obtain the resulting size without saving. Use `execute(planJSON:on:format:assets:)` to get the complete result. The trusted format comes from the caller. Operations run in order, using the preceding result and one-based positions. On failure discard the plan and check the one-based StepFailure.step, code and message. Cancellation propagates. A host must check the file revision again before publishing.
+
+Steps use the Codable WordEdit, SlideEdit, PDFEdit or TextChange payload directly. For example, append a paragraph with `{"append":{"_0":"New paragraph"}}`. XLSX accepts grid, formulas and guarded office edits. This intentionally excludes the low-level literal editor that can bypass cache checks. Source formats are TXT, MD, CSV, TSV, XML, JSON and HTML. Use only local asset keys. These operations do not sanitize content.
+
+Use at most 16 steps and 1 MB of JSON. Input and intermediate files are capped at 32 MiB each and 128 MiB cumulative input across steps. Individual editors enforce additional limits. Validation performs the same work as editing. For a single immediate save, execute once in memory and publish the returned bytes.

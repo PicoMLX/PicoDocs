@@ -1,0 +1,96 @@
+import Foundation
+import Testing
+
+@testable import PicoDocs
+
+struct EditPlanTests {
+  typealias A = Authoring
+  @Test func deck() throws {
+    let source = try A.pptx(.init([.init("First"), .init("Second")]))
+    let json = Data(
+      #"{"version":1,"format":"pptx","steps":[{"duplicate":{"slide":1}},{"notes":{"slide":2,"text":"新規"}},{"move":{"slide":2,"to":3}}]}"#
+        .utf8)
+    let result = try A.execute(planJSON: json, on: source, format: .pptx)
+    #expect(
+      try PowerPointTextEditor().textRuns(in: result).map(\.text) == ["First", "Second", "First"])
+    #expect(
+      try AuthoringParts(result).files.contains {
+        $0.key.contains("notesSlides/")
+          && String(decoding: $0.value, as: UTF8.self).contains("新規")
+      })
+    #expect(throws: A.Failure.self) { try A.execute(planJSON: json, on: source, format: .docx) }
+  }
+  @Test func report() throws {
+    let original = try A.docx(.init([.paragraph("Draft")]))
+    let plan = try A.EditPlan(
+      format: .docx,
+      steps: [
+        .docx(.insertAfter(paragraph: 1, expected: "Draft", text: "東京")),
+        .docx(.paragraph(number: 2, expected: "東京", text: "Done")),
+      ])
+    #expect(try A.validate(plan, on: original, format: .docx) > 0)
+    let output = try A.execute(planJSON: JSONEncoder().encode(plan), on: original, format: .docx)
+    #expect(try AuthoringTests.part(output, "word/document.xml").contains(">Done<"))
+    #expect(try A.inspectOffice(original, format: .docx).targets.count == 1)
+  }
+  @Test func staleStep() throws {
+    let data = Data("A".utf8)
+    let plan = try A.EditPlan(
+      format: .txt,
+      steps: [
+        .text(format: .txt, change: .append("B")),
+        .text(format: .txt, change: .replace(find: "Z", with: "W")),
+      ])
+    do {
+      _ = try A.execute(plan, on: data, format: .txt)
+      Issue.record("Accepted stale edit")
+    } catch let e as A.StepFailure { #expect(e.step == 2) }
+    #expect(data == Data("A".utf8))
+    #expect(throws: A.Failure.self) { try A.EditPlan(format: .xlsx, steps: plan.steps) }
+    #expect(throws: A.Failure.self) {
+      try A.EditPlan(format: .txt, steps: Array(repeating: plan.steps[0], count: 17))
+    }
+  }
+  @Test func grids() throws {
+    let source = try A.xlsx(.init([.init("Data", rows: [[.number(1)], [.number(2)]])]))
+    let plan = try A.EditPlan(
+      format: .xlsx,
+      steps: [
+        .grid(sheet: "Data", change: .insertRow(2, [.number(10)])),
+        .formulas([
+          .init(sheet: "Data", cell: "A2", expected: .number(10), value: .formula("A1+A3"))
+        ]),
+      ])
+    let result = try A.execute(planJSON: JSONEncoder().encode(plan), on: source, format: .xlsx)
+    #expect(try A.formulaTargets(in: result)[1].cached == 3)
+  }
+  @Test(arguments: [
+    #"{"version":2,"format":"txt","steps":[]}"#,
+    #"{"version":1,"format":"txt","steps":[{"append":{"_0":"abc"},"oops":{}}]}"#,
+    #"{"version":1,"format":"txt","steps":[]}"#,
+  ])
+  func bad(_ json: String) {
+    #expect(throws: A.Failure.self) {
+      try A.execute(planJSON: Data(json.utf8), on: Data(), format: .txt)
+    }
+  }
+}
+extension EditPlanTests {
+  @Test func context() throws {
+    let deck = try A.pptx(.init([.init("Plan", notes: "Speaker")]))
+    let page = try A.editContext(in: deck, format: .pptx, slide: 1)
+    #expect(page.slides == 1 && page.hasNotes == true && page.pictures == 0)
+    let csv = Data("A,B".utf8)
+    #expect(try A.inspectForPlan(csv, format: .csv).targets.isEmpty)
+    let step = try #require(A.editContext(in: csv, format: .csv).example)
+    let json = #"{"version":1,"format":"csv","steps":["# + step + "]}"
+    #expect(try A.execute(planJSON: Data(json.utf8), on: csv, format: .csv) == Data("B,B".utf8))
+    #if canImport(PDFKit)
+      let pdf = try A.pdf(document: .init([.paragraph("Page")]))
+      let plan = try A.EditPlan(
+        format: .pdf, steps: [.pdf(.duplicate(page: 1)), .pdf(.rotate(page: 2, clockwise: 90))])
+      #expect(
+        try A.editContext(in: A.execute(plan, on: pdf, format: .pdf), format: .pdf).pages == 2)
+    #endif
+  }
+}

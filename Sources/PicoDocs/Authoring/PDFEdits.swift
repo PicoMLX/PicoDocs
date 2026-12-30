@@ -15,45 +15,48 @@ extension Authoring {
     case note(page: Int, text: String)
   }
 
+  #if canImport(PDFKit)
+    static func checkedPDF(_ bytes: Data) throws -> PDFDocument {
+      let limit = 64 * 1024 * 1024
+      try Task.checkCancellation()
+      guard bytes.count <= limit else { throw Failure.limit("Use a PDF up to 64 MiB") }
+      guard bytes.starts(with: "%PDF-".utf8),
+        bytes.suffix(1024).range(of: Data("%%EOF".utf8)) != nil,
+        let provider = CGDataProvider(data: bytes as CFData), let file = CGPDFDocument(provider),
+        !file.isEncrypted, let catalog = file.catalog
+      else {
+        throw Failure.invalid("Supply a complete, unencrypted PDF")
+      }
+      for key in ["AcroForm", "Perms", "OpenAction", "AA", "Collection"] {
+        if CGPDFDictionaryGetObject(catalog, key, nil) {
+          throw Failure.unsupported("PDF contains forms, permissions, actions or a portfolio")
+        }
+      }
+      guard (1...1000).contains(file.numberOfPages) else {
+        throw Failure.limit("Use 1–1000 PDF pages")
+      }
+      guard let doc = PDFDocument(data: bytes), !doc.isEncrypted, !doc.isLocked,
+        doc.pageCount == file.numberOfPages
+      else { throw Failure.invalid("Unreadable PDF pages") }
+      for index in 0..<doc.pageCount {
+        try Task.checkCancellation()
+        guard let page = file.page(at: index + 1), let dictionary = page.dictionary,
+          !CGPDFDictionaryGetObject(dictionary, "AA", nil)
+        else {
+          throw Failure.unsupported("Missing PDF page or page action")
+        }
+        let box = page.getBoxRect(.mediaBox)
+        guard box.minX.isFinite, box.minY.isFinite, (1...14400).contains(box.width),
+          (1...14400).contains(box.height)
+        else { throw Failure.invalid("Invalid PDF page bounds") }
+      }
+      return doc
+    }
+  #endif
   public static func editPDF(_ edit: PDFEdit, in data: Data, assets: Assets = [:]) throws -> Data {
     #if canImport(PDFKit)
       let limit = 64 * 1024 * 1024
-      func open(_ bytes: Data) throws -> PDFDocument {
-        try Task.checkCancellation()
-        guard bytes.count <= limit else { throw Failure.limit("Use a PDF up to 64 MiB") }
-        guard bytes.starts(with: "%PDF-".utf8),
-          bytes.suffix(1024).range(of: Data("%%EOF".utf8)) != nil,
-          let provider = CGDataProvider(data: bytes as CFData), let file = CGPDFDocument(provider),
-          !file.isEncrypted, let catalog = file.catalog
-        else {
-          throw Failure.invalid("Supply a complete, unencrypted PDF")
-        }
-        for key in ["AcroForm", "Perms", "OpenAction", "AA", "Collection"] {
-          if CGPDFDictionaryGetObject(catalog, key, nil) {
-            throw Failure.unsupported("PDF contains forms, permissions, actions or a portfolio")
-          }
-        }
-        guard (1...1000).contains(file.numberOfPages) else {
-          throw Failure.limit("Use 1–1000 PDF pages")
-        }
-        guard let doc = PDFDocument(data: bytes), !doc.isEncrypted, !doc.isLocked,
-          doc.pageCount == file.numberOfPages
-        else { throw Failure.invalid("Unreadable PDF pages") }
-        for index in 0..<doc.pageCount {
-          try Task.checkCancellation()
-          guard let page = file.page(at: index + 1), let dictionary = page.dictionary,
-            !CGPDFDictionaryGetObject(dictionary, "AA", nil)
-          else {
-            throw Failure.unsupported("Missing PDF page or page action")
-          }
-          let box = page.getBoxRect(.mediaBox)
-          guard box.minX.isFinite, box.minY.isFinite, (1...14400).contains(box.width),
-            (1...14400).contains(box.height)
-          else { throw Failure.invalid("Invalid PDF page bounds") }
-        }
-        return doc
-      }
-      let doc = try open(data)
+      let doc = try checkedPDF(data)
       let count = doc.pageCount
       var expected = count
       func page(_ number: Int) throws -> PDFPage {
@@ -78,7 +81,7 @@ extension Authoring {
       case .duplicate(let number):
         _ = try page(number)
         guard count < 1000 else { throw Failure.limit("At most 1000 pages") }
-        donor = try open(data)
+        donor = try checkedPDF(data)
         guard let copy = donor?.page(at: number - 1) else {
           throw Failure.invalid("Unable to copy page")
         }
@@ -98,7 +101,7 @@ extension Authoring {
         guard asset.data.count <= limit - data.count else {
           throw Failure.limit("Combined PDFs exceed 64 MiB")
         }
-        let other = try open(asset.data)
+        let other = try checkedPDF(asset.data)
         donor = other
         expected += other.pageCount
         guard expected <= 1000 else { throw Failure.limit("At most 1000 pages") }
@@ -125,7 +128,7 @@ extension Authoring {
       }
       try Task.checkCancellation()
       guard let bytes = withExtendedLifetime(donor, { doc.dataRepresentation() }),
-        try open(bytes).pageCount == expected
+        try checkedPDF(bytes).pageCount == expected
       else { throw Failure.invalid("PDF write verification failed") }
       return bytes
     #else
