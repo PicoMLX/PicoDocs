@@ -94,3 +94,22 @@ extension EditPlanTests {
     #endif
   }
 }
+extension EditPlanTests {
+  @Test func missingRelationships() throws {
+    var parts = try AuthoringParts(A.pptx(.init([.init("No notes")])))
+    parts.files.removeValue(forKey: "ppt/slides/_rels/slide1.xml.rels")
+    #expect(try A.editContext(in: parts.data(), format: .pptx, slide: 1).hasNotes == false)
+  }
+  @Test(arguments: ["missing", "same"]) func staleWord(_ find: String) throws {
+    let source = try A.docx(.init([.paragraph("same same")]))
+    let plan = try A.EditPlan(format: .docx, steps: [.docx(.replace(find: find, with: "New"))])
+    do {
+      _ = try A.execute(plan, on: source, format: .docx)
+      Issue.record("Unexpected match")
+    } catch let failure as A.StepFailure { #expect(failure.code == .stale) }
+  }
+  @Test(arguments: [A.Format.csv, .tsv]) func bom(_ format: A.Format) throws {
+    let bytes = Data([0xef, 0xbb, 0xbf]) + Data(#""A""#.utf8)
+    #expect(try A.inspectForPlan(bytes, format: format).format == format)
+  }
+}

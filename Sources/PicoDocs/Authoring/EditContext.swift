@@ -41,7 +41,8 @@ extension Authoring {
         result.slide = slide
         result.pictures = xml.all("p:pic").count
         result.tables = xml.all("a:tbl").count
-        result.hasNotes = try parts.notes(path) != nil
+        result.hasNotes =
+          parts.files[PowerPointTextEditor.rels(path)] == nil ? false : try parts.notes(path) != nil
       }
       result.example = #"{"notes":{"slide":1,"text":"Discuss costs"}}"#
     case .docx:
@@ -79,7 +80,8 @@ extension Authoring {
       #endif
     default:
       guard EditPlan.textFormats.contains(format), data.count <= 8_000_000,
-        let text = String(data: data, encoding: .utf8)
+        let text = String(
+          data: data.dropFirst(data.starts(with: [0xef, 0xbb, 0xbf]) ? 3 : 0), encoding: .utf8)
       else {
         throw Failure.unsupported("Use a supported UTF-8 source up to 8 MB")
       }

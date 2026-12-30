@@ -96,6 +96,12 @@ extension Authoring {
       case Failure.unsupported(let reason):
         code = .unsupported
         message = reason
+      case PicoDocsError.editTextNotFound, PicoDocsError.editTextAmbiguous:
+        code = .stale
+        message = "Refresh the document and quote a unique phrase"
+      case PicoDocsError.editEmptyFind:
+        code = .invalid
+        message = "Supply nonempty search text"
       case PowerPointTextEditor.EditError.staleRun:
         code = .stale
         message = "Inspect the slide again and quote a unique phrase"
