@@ -20,3 +20,32 @@ struct AuthoringGridReviewTests {
     }
   }
 }
+
+extension AuthoringGridReviewTests {
+  @Test func consolidationOnAnotherSheet() throws {
+    let data = try Authoring.xlsx(
+      .init([
+        .init("Grid", rows: [[.number(1), .number(2)], [.number(3), .number(4)]]),
+        .init("Totals", rows: [[.number(10)]]),
+      ]))
+    let changes: [Authoring.GridEdit] = [
+      .insertRow(1, [.number(5), .number(6)]), .removeColumn(1),
+    ]
+    let path = "xl/worksheets/sheet2.xml"
+    let xml = try AuthoringTests.part(data, path)
+    let source =
+      #"<dataConsolidate function="sum"><dataRefs count="1"><dataRef ref="A1:B2" sheet="Grid"/></dataRefs></dataConsolidate>"#
+    var parts = try AuthoringParts(data)
+    parts.files[path] = Data(
+      xml.replacingOccurrences(
+        of: "</sheetData>", with: "</sheetData>" + source
+      ).utf8)
+    let workbook = try parts.data()
+    for change in changes {
+      _ = try Authoring.apply(.grid(sheet: "Grid", change: change), to: data)
+      #expect(throws: Authoring.Failure.self) {
+        try Authoring.apply(.grid(sheet: "Grid", change: change), to: workbook)
+      }
+    }
+  }
+}
