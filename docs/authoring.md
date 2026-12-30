@@ -260,3 +260,24 @@ let illustrated = try Authoring.editWord(
 Use one-based body paragraph numbers and exact row contents from wordTargets. Row insertion inherits cell, paragraph and first-run properties. Removal takes the expected row values and keeps at least one row. Use simple rectangular tables with single-paragraph cells. Merged, bookmarked and complex tables are outside this path.
 
 `Authoring.wordPictures(in:)` returns the paragraph, embedded relationship ID and alt text of simple inline pictures in dedicated paragraphs. Pass the current paragraph and ID to `replacePicture` or `removePicture`. Supply new assets through the editWord overload or apply. Replacement fits inside the old bounds, updates supplied alt text and leaves other references untouched. Removal deletes the picture paragraph. Existing media parts and relationships are retained, so these operations are unsuitable for secure redaction.
+
+### Editing formulas in an existing XLSX workbook
+
+Use \`Authoring.formulaTargets(in:)\` to inspect stored numeric values, formula expressions and caches. The formula edit path accepts a batch of up to 256 distinct existing numeric or formula cells. A stale value, unsupported expression or circular dependency fails the entire batch. Changes can replace formulas, convert numbers to formulas and back, or update numeric inputs.
+
+~~~swift
+let changes: [Authoring.FormulaEdit] = [
+  .init(sheet: "Inputs", cell: "B2", expected: .number(2), value: .number(3)),
+  .init(sheet: "Equipment", cell: "D3", expected: .number(1200),
+        value: .formula("B3+C3*Inputs!$B$2"))
+]
+let revised = try Authoring.editFormulas(changes, in: data)
+~~~
+
+~~~json
+{"formulas":{"_0":[{"sheet":"Inputs","cell":"B2","expected":{"number":{"_0":2}},"value":{"number":{"_0":3}}}]}}
+~~~
+
+This path evaluates all numeric formulas using the same subset as XLSX creation. It refreshes dependent worksheet caches and complete single-column numeric chart series, retains cell formatting and unrelated parts, and requests recalculation on open. The existing literal editor remains available for simple cell changes. Structural grid edits still require literal grids.
+
+Use unprotected transitional worksheets with explicit row and cell addresses and up to one million projected cells overall. The path excludes shared or array formulas, calculation chains, calculated table columns, merged cells, macros, external workbooks and unsupported chart ranges. It only interprets text cells as nonnumeric inputs. Use a workbook with supported formulas throughout, even on unchanged worksheets.
