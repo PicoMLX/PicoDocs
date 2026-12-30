@@ -141,7 +141,7 @@ public enum Authoring {
       try checkText(markdown, limit: 4_000_000)
       let result = ConverterResult(sections: [DocumentSection(markdown: markdown)])
       try OfficeDocumentBlocks.validateInput(result)
-      let split = try PPTXExporter.slides(from: result)
+      let split = try PPTXExporter.slides(from: result, splitOnRules: true)
       self.init(
         try split.enumerated().map { index, slide in
           var image: Picture?
