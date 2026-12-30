@@ -43,7 +43,7 @@ extension PowerPointTextEditor {
       else { throw EditError.unsupportedReplacement }
       let joined = targets.map(\.run.text).joined()
       guard let range = joined.range(of: find, options: .literal),
-        joined[range.upperBound...].range(of: find, options: .literal) == nil
+        joined.range(of: find, options: [.literal, .backwards]) == range
       else { throw EditError.staleRun }
       try Authoring.checkText(replacement)
       let start = joined[..<range.lowerBound].utf8.count
@@ -172,7 +172,21 @@ extension PowerPointTextEditor {
       let blip = try xml.one("a:blip", in: pics[number - 1])
       let link = "img" + UUID().uuidString
       try parts.attach(Authoring.Media(asset, index: 1), path, link)
-      try parts.patch(path, [xml.attribute("r:embed", link, on: blip)])
+      var edits = [try xml.attribute("r:embed", link, on: blip)]
+      if let alt = asset.alt {
+        let metadata = try xml.one("p:cNvPr", in: pics[number - 1])
+        let description = OOXMLPackageWriter.escapeAttribute(alt)
+          .replacingOccurrences(of: "\r", with: "&#13;")
+          .replacingOccurrences(of: "\n", with: "&#10;")
+          .replacingOccurrences(of: "\t", with: "&#9;")
+        if let range = OOXMLSourceXML.attribute("descr", on: metadata, in: xml.bytes) {
+          edits.append(.init(range: range, replacement: description))
+        } else {
+          let offset = metadata.opening.upperBound - (metadata.selfClosing ? 2 : 1)
+          edits.append(.init(range: offset..<offset, replacement: " descr=\"\(description)\""))
+        }
+      }
+      try parts.patch(path, edits)
     case .notes(let index, let text): try parts.setNotes(text, at(index).path)
     case .cell(let index, let table, let row, let column, let expected, let value):
       let path = try at(index).path
