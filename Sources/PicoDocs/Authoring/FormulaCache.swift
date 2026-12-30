@@ -65,9 +65,13 @@ private final class FormulaCache {
             throw Failure.invalid("Nonfinite number at \(address.a1)")
           }
           switch input {
-          case .formula(let source, _, _):
+          case .formula(let source, let value, let format):
             var parser = try parser(source, at: address, calculating: false) { _, _ in nil }
             _ = try parser.run()
+            let stored = try parser.storedSource(source)
+            if stored != source {
+              book.sheets[s].rows[r][c] = .formula(stored, cached: value, format: format)
+            }
           case .calculated: try calculate(address)
           default: break
           }
@@ -136,7 +140,7 @@ private final class FormulaCache {
         }
         let result = try parser.run()
         book.sheets[address.sheet].rows[address.row][address.column] = .formula(
-          source, cached: result, format: format)
+          try parser.storedSource(source), cached: result, format: format)
         active.remove(address)
       } else {
         guard active.insert(address).inserted else {

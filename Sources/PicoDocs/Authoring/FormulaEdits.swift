@@ -97,6 +97,7 @@ private struct FormulaDocument {
   private var locations: [Location] = []
   private var charts: [String] = []
   private var hasTables = false
+  private var uses1904 = false
   private var references = TableReferences()
   private var usesStructured = false
   // The literal editor cannot synchronize chart labels, table headers or dependent caches.
@@ -155,6 +156,9 @@ private struct FormulaDocument {
     package = try SpreadsheetPackage(
       archive: Archive(data: data, accessMode: .read, pathEncoding: nil))
     let root = try parts.xml(package.workbookPath)
+    uses1904 = root.all("workbookPr").contains {
+      !["0","false"].contains($0.attributes["date1904"] ?? "0")
+    }
     let sheets = package.sheets
     guard !package.isSigned, (1...64).contains(sheets.count),
       Set(sheets.map(\.partPath)).count == sheets.count,
@@ -407,6 +411,15 @@ private struct FormulaDocument {
       })
     {
       references = try TableReferences(parts, package: package)
+    }
+    if uses1904 {
+      for item in locations {
+        let a = item.address
+        if case .calculated(let formula, _) = book.sheets[a.sheet].rows[a.row][a.column],
+          ["DATE(", "YEAR(", "MONTH(", "DAY("].contains(where: formula.contains) {
+          throw Failure.unsupported("Date formulas require the Excel 1900 date system")
+        }
+      }
     }
     let snapshot = try book.resolvingStoredFormulas(tables: references)
     var edits: [[Splice]] = Array(repeating: [], count: book.sheets.count)
