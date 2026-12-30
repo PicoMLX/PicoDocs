@@ -164,18 +164,23 @@ import Foundation
           guard values.count <= 12, values.allSatisfy({ $0 >= 0 }) else {
             throw Failure.unsupported("PDF charts accept up to 12 nonnegative values")
           }
-          let peak = max(values.max() ?? 0, Double.leastNormalMagnitude)
+          let peak = values.max() ?? 0
           let step = frame.width / Double(values.count)
           try label(
             plot.chart.title, Frame(frame.x, frame.y, frame.width, 34), 18, theme.accent, bold: true
           )
           for (i, row) in data.enumerated() {
             let x = frame.x + Double(i) * step
-            let h = values[i] / peak * 205
+            let h = peak > 0 ? values[i] / peak * 205 : 0
             let base = frame.y + 268
             fill(Frame(x + step * 0.15, base - h, step * 0.7, h), theme.ink)
+            // Foundation's default precision can round small measurements to zero.
+            // Keep grouping for ordinary integers and preserve significant digits otherwise.
+            let value = values[i]
+            let amount = value == 0 ? "0" :
+              (value < 1e15 && value.rounded() == value ? value.formatted() : String(value))
             try label(
-              values[i].formatted(), Frame(x + step * 0.15, base - h - 25, step * 0.8, 24), 17,
+              amount, Frame(x + step * 0.15, base - h - 25, step * 0.8, 24), 17,
               theme.ink, bold: true)
             try label(
               row.first?.label ?? "", Frame(x + step * 0.15, base + 10, step * 0.85, 55), 16,
