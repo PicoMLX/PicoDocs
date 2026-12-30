@@ -32,15 +32,8 @@ extension PowerPointTextEditor {
       let targets = source.targets.filter {
         $0.run.shapeID == shape && $0.run.paragraphNumber == paragraph
       }
-      guard let first = targets.first, let last = targets.last, targets.count <= 256, !find.isEmpty
+      guard !targets.isEmpty, targets.count <= 256, !find.isEmpty
       else { throw EditError.staleRun }
-      let xml = try PartXML(Data(source.bytes))
-      // Never join across fields, hard breaks, linked or unsupported runs.
-      let span = first.element.opening.lowerBound..<last.element.range.upperBound
-      let inside = xml.elements.filter { span.contains($0.opening.lowerBound) }
-      guard inside.filter({ $0.name == "t" }).count == targets.count,
-        !inside.contains(where: { ["fld", "br", "tab"].contains($0.name) })
-      else { throw EditError.unsupportedReplacement }
       let joined = targets.map(\.run.text).joined()
       guard let range = joined.range(of: find, options: .literal),
         joined.range(of: find, options: [.literal, .backwards]) == range
@@ -51,6 +44,7 @@ extension PowerPointTextEditor {
       var cursor = 0
       var remaining = replacement[...]
       var edits: [Edit] = []
+      var touched: [OOXMLSourceXML.Element] = []
       for target in targets {
         let run = target.run
         let bytes = run.text.utf8
@@ -58,6 +52,7 @@ extension PowerPointTextEditor {
         let upper = min(bytes.count, end - cursor)
         defer { cursor += bytes.count }
         guard lower < upper else { continue }
+        touched.append(target.element)
         let old = String(decoding: bytes.dropFirst(lower).prefix(upper - lower), as: UTF8.self)
         let take = cursor + upper == end ? remaining.count : min(old.count, remaining.count)
         let value =
@@ -66,6 +61,14 @@ extension PowerPointTextEditor {
         remaining = remaining.dropFirst(take)
         edits.append(.init(run: run, replacement: String(value)))
       }
+      guard let first = touched.first, let last = touched.last else { throw EditError.staleRun }
+      let xml = try PartXML(Data(source.bytes))
+      // Never join across fields, hard breaks, linked or unsupported runs.
+      let span = first.opening.lowerBound..<last.range.upperBound
+      let inside = xml.elements.filter { span.contains($0.opening.lowerBound) }
+      guard inside.filter({ $0.name == "t" }).count == edits.count,
+        !inside.contains(where: { ["fld", "br", "tab"].contains($0.name) })
+      else { throw EditError.unsupportedReplacement }
       return try applyEdits(edits, to: data)
     }
     var parts = try AuthoringParts(data)
@@ -157,11 +160,21 @@ extension PowerPointTextEditor {
       let id = xml.all("p:cNvPr").compactMap { $0.attributes["id"].flatMap(UInt32.init) }.max() ?? 1
       guard id < UInt32.max else { throw EditError.unsupportedPresentation }
       try parts.attach(media, path, link)
-      try parts.append(
-        path,
-        Authoring.pictureXML(
-          media, Authoring.Placement(image, media, defaultFrame: frame), id: Int(id) + 1, link: link
-        ), to: "p:spTree")
+      let tree = try xml.one("p:spTree")
+      guard !tree.selfClosing else { throw EditError.unsupportedPresentation }
+      // Only a direct extension list terminates the shape tree. A shape or
+      // nested group may have its own extensions earlier in the stream.
+      var end = tree.body.upperBound
+      try OOXMLSourceXML.scan(Data(xml.bytes), unsupported: EditError.unsupportedPresentation) {
+        element, ancestors, closing in
+        if closing, element.name == "extLst", element.namespace == tree.namespace,
+           ancestors.last?.opening == tree.opening {
+          end = min(end, element.opening.lowerBound)
+        }
+      }
+      let picture = try Authoring.pictureXML(
+        media, Authoring.Placement(image, media, defaultFrame: frame), id: Int(id) + 1, link: link)
+      try parts.patch(path, [.init(range: end..<end, replacement: picture)])
     case .replacePicture(let index, let number, let key):
       let path = try at(index).path
       let xml = try parts.xml(path)
