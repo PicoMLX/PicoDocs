@@ -159,6 +159,9 @@ import Foundation
             try row(values, Frame(frame.x, frame.y + Double(i) * h, frame.width, h), i, size)
           }
         case .chart(let frame, let plot):
+          guard plot.chart.additionalValues?.isEmpty != false else {
+            throw Authoring.Failure.unsupported("Export multi-series plots as PPTX")
+          }
           let data = plot.sheet.rows.dropFirst()
           let values = data.compactMap { $0.last?.numeric }
           guard (1...12).contains(values.count), values.count == data.count else {

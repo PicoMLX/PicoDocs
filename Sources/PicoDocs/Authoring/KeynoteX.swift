@@ -252,6 +252,9 @@ private struct KeynoteX {
             "default_row_height": h, "default_column_width": w, "content": content,
           ])
       case .chart(let frame, let plot):
+          guard plot.chart.additionalValues?.isEmpty != false else {
+            throw Authoring.Failure.unsupported("Export multi-series plots as PPTX")
+          }
         // Keynote positions the plot area itself. Its axis labels and
         // title extend past that frame on import.
         let plotArea = Authoring.Frame(
