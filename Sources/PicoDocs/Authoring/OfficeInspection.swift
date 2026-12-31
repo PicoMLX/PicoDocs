@@ -92,6 +92,12 @@ extension Authoring {
         format: format, targets: targets, nextOffset: cursor < count ? cursor : nil,
         skipped: skipped)
     }
+    return try withOfficeTargets(data, format: format, page)
+  }
+
+  static func withOfficeTargets<Result>(
+    _ data: Data, format: Format, _ page: (Int, (Int) -> OfficeTarget) throws -> Result
+  ) throws -> Result {
     switch format {
     case .docx:
       let blocks = try WordBlocks(wordParts(data).xml(WordEditor.documentPath))
@@ -157,9 +163,14 @@ extension Authoring.OfficeTarget {
     case (.tableCell(let t, let r, let c, let expected), .text(let text)):
       return try A.editWord(
         .cell(table: t, row: r, column: c, expected: expected, text: text), in: data)
-    case (.picture(let n, let expected, _), .asset(let key)):
-      return try A.editWord(
-        .replacePicture(paragraph: n, expectedID: expected, asset: key), in: data, assets: assets)
+    case (.picture(let n, let expected, let alt), .asset(let key)):
+      let edit = A.WordEdit.replacePicture(paragraph: n, expectedID: expected, asset: key)
+      guard let alt, alt.hasPrefix("{{"), alt.hasSuffix("}}") else {
+        return try A.editWord(edit, in: data, assets: assets)
+      }
+      var parts = try A.wordParts(data)
+      try parts.wordPicture(edit, assets: assets, expectedMarker: alt)
+      return try parts.data()
     case (.slideText(let run), .text(let text)):
       do {
         return try PowerPointTextEditor().applyEdits([.init(run: run, replacement: text)], to: data)

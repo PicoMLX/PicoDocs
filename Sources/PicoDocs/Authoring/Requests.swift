@@ -70,14 +70,19 @@ extension Authoring {
   public struct Request: Codable, Sendable {
     public var format: Format
     public var content: Content
+    public var brand: BrandKit?
     public var master: PowerPointMaster?
-    public init(_ format: Format, _ content: Content, master: PowerPointMaster? = nil) {
+    public init(_ format: Format, _ content: Content, master: PowerPointMaster? = nil, brand: BrandKit? = nil) {
+      self.brand = brand
       self.master = master
       self.format = format
       self.content = content
     }
   }
   public static func create(_ request: Request, assets: Assets = [:]) throws -> Data {
+    if let brand = request.brand {
+      return try create(brand.applying(to: request), assets: assets)
+    }
     if request.master != nil || request.format == .potx {
       let deck: Presentation
       switch request.content {
@@ -215,13 +220,14 @@ extension Authoring {
 
 extension Authoring.Request {
   private enum Field: String, CodingKey {
-    case format, master, source, document, workbook, presentation, markdown, nativeTemplate
+    case format, master, brand, source, document, workbook, presentation, markdown, nativeTemplate
   }
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: Field.self)
     format = try values.decode(Authoring.Format.self, forKey: .format)
     master = try values.decodeIfPresent(Authoring.PowerPointMaster.self, forKey: .master)
-    let keys = values.allKeys.filter { $0 != .format && $0 != .master }
+    brand = try values.decodeIfPresent(Authoring.BrandKit.self, forKey: .brand)
+    let keys = values.allKeys.filter { $0 != .format && $0 != .master && $0 != .brand }
     guard keys.count == 1, let key = keys.first else {
       throw Authoring.Failure.invalid(
         "Include exactly one of document, workbook, presentation, markdown, source or nativeTemplate"
@@ -236,13 +242,14 @@ extension Authoring.Request {
     case .presentation:
       content = .presentation(try values.decode(Authoring.Presentation.self, forKey: key))
     case .markdown: content = .markdown(try values.decode(String.self, forKey: key))
-    case .format, .master: throw Authoring.Failure.invalid("Missing content")
+    case .format, .master, .brand: throw Authoring.Failure.invalid("Missing content")
     }
   }
   public func encode(to encoder: Encoder) throws {
     var values = encoder.container(keyedBy: Field.self)
     try values.encode(format, forKey: .format)
     try values.encodeIfPresent(master, forKey: .master)
+    try values.encodeIfPresent(brand, forKey: .brand)
     switch content {
     case .source(let text): try values.encode(text, forKey: .source)
     case .nativeTemplate(let t): try values.encode(t, forKey: .nativeTemplate)
