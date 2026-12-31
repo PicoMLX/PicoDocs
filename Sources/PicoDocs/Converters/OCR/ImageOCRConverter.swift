@@ -64,6 +64,8 @@ public struct ImageOCRConverter: DocumentConverter {
         var structuredFrames = Set<Int>()
         var markdown = OCRMarkdown()
         var firstError: Error?
+        var failures: [Int] = []
+        var sources: [Int: String] = [:]
         for index in 0..<frameCount {
             try Task.checkCancellation()
             let result: OCRResult
@@ -83,11 +85,15 @@ public struct ImageOCRConverter: DocumentConverter {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                try Task.checkCancellation()
+                if VisionOCRService.isCancellation(error) { throw CancellationError() }
+                failures.append(index + 1)
                 firstError = firstError ?? error
                 frameTexts.append("")
                 continue
             }
             try Task.checkCancellation()
+            sources[index + 1] = result.source?.rawValue
             let page = try markdown.project(result, pageNumber: index + 1)
             if page.structured { structuredFrames.insert(index) }
             frameTexts.append(page.text)
@@ -101,8 +107,15 @@ public struct ImageOCRConverter: DocumentConverter {
         }
 
         let method = ocr is VisionOCRService ? "vision-ocr" : "ocr"
-        let sections = Self.sections(from: frameTexts, filename: info.filename, extractionMethod: method, structuredFrames: structuredFrames)
-        return ConverterResult(title: info.filename, sections: sections)
+        var sections = Self.sections(from: frameTexts, filename: info.filename, extractionMethod: method, structuredFrames: structuredFrames)
+        for i in sections.indices {
+            if let method = sources[sections[i].pageRange?.lowerBound ?? 1] {
+                sections[i].metadata["extractionMethod"] = method
+            }
+        }
+        var converted = ConverterResult(title: info.filename, sections: sections)
+        if !failures.isEmpty { converted.failedOCRPages = failures }
+        return converted
     }
 
     static func sections(from frameTexts: [String], filename: String?, extractionMethod: String = "vision-ocr", structuredFrames: Set<Int> = []) -> [DocumentSection] {

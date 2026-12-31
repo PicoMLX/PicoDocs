@@ -3,11 +3,22 @@ import CoreGraphics
 
 /// Recognized text and an optional Markdown representation of the same page.
 public struct OCRResult: Sendable {
+    public enum Source: String, Sendable {
+        case vision = "vision-ocr"
+        case localFallback = "local-fallback-ocr"
+    }
+
+    public let source: Source?
     public let text: String
     /// Use `nil` when the service supplies only text.
     public let markdown: String?
 
     public init(text: String, markdown: String? = nil) {
+        self.init(text: text, markdown: markdown, source: nil)
+    }
+
+    init(text: String, markdown: String?, source: Source?) {
+        self.source = source
         self.text = text
         self.markdown = markdown
     }

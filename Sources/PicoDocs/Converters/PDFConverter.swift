@@ -63,6 +63,7 @@ public struct PDFConverter: DocumentConverter {
         // Surfaced only when nothing else was extracted, so a real Vision error
         // isn't reported as a misleading `emptyDocument`.
         var firstOCRError: Error?
+        var failures: [Int] = []
         for index in 0..<document.pageCount {
             try Task.checkCancellation()
             guard let page = document.page(at: index) else { continue }
@@ -114,6 +115,8 @@ public struct PDFConverter: DocumentConverter {
                     throw CancellationError()
                 } catch {
                     try Task.checkCancellation()
+                    if VisionOCRService.isCancellation(error) { throw CancellationError() }
+                    failures.append(pageNumber)
                     if visualSearch {
                         // Preserve the page number without inventing searchable text.
                         sections.append(DocumentSection(kind: .metadata, markdown: "",
@@ -130,7 +133,7 @@ public struct PDFConverter: DocumentConverter {
                         kind: .body,
                         markdown: content.text,
                         pageRange: pageNumber...pageNumber,
-                        metadata: ["extractionMethod": ocr is VisionOCRService ? "vision-ocr" : "ocr"]
+                        metadata: ["extractionMethod": result.source?.rawValue ?? (ocr is VisionOCRService ? "vision-ocr" : "ocr")]
                     ))
                 }
             }
@@ -149,11 +152,13 @@ public struct PDFConverter: DocumentConverter {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let author = (attributes?[PDFDocumentAttribute.authorAttribute] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return ConverterResult(
+        var converted = ConverterResult(
             title: (title?.isEmpty == false) ? title : info.filename,
             author: (author?.isEmpty == false) ? author : nil,
             sections: MarkdownLiteral.escapeSectionBackslashes(sections, preservingMarkdownAt: structuredIndices)
         )
+        if !failures.isEmpty { converted.failedOCRPages = failures }
+        return converted
     }
 
     #if canImport(Vision)
