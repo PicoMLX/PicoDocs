@@ -14,6 +14,11 @@ extension Authoring {
     case conditionalSum = "SUMIF"
     case conditionalCount = "COUNTIF"
     case conditionalAverage = "AVERAGEIF"
+    case sumIfs = "SUMIFS"
+    case countIfs = "COUNTIFS"
+    case averageIfs = "AVERAGEIFS"
+    case length = "LEN"
+    case find = "FIND"
     case sumProduct = "SUMPRODUCT"
     case xlookup = "XLOOKUP"
     case date = "DATE"
@@ -38,6 +43,7 @@ struct LocalFormula {
   private let tables: TableReferences
   private let tableOnly: Bool
   var uses1904 = false
+  var textAt: ((Address) throws -> String)?
   private let lookup: Lookup
   private var calculating: Bool
   private var i = 0
@@ -292,10 +298,14 @@ struct LocalFormula {
     guard depth < 32 else { throw invalid }
     guard let function = Authoring.FormulaFunction(rawValue: word) else { throw invalid }
     switch function {
+    case .sumIfs, .countIfs, .averageIfs: return try multiple(function, depth)
+    case .length, .find: return try textFunction(function)
     case .conditionalSum, .conditionalCount, .conditionalAverage, .sumProduct, .xlookup:
       return try rangeFunction(function, depth: depth)
     case .date, .year, .month, .day:
-      guard !uses1904 else { throw Failure.unsupported("Date formulas require the Excel 1900 date system") }
+      guard !uses1904 else {
+        throw Failure.unsupported("Date formulas require the Excel 1900 date system")
+      }
       return try dateFunction(function, depth: depth)
     case .conditional:
       let choose = try condition(depth)
@@ -414,23 +424,25 @@ extension LocalFormula {
       rhs = try region()
       if fn == .xlookup && lhs.width != 1 && lhs.height != 1 { throw invalid }
     } else {
-      if take(34) {
-        if take(60) {
-          op = take(61) ? "<=" : take(62) ? "<>" : "<"
-        } else if take(62) {
-          op = take(61) ? ">=" : ">"
-        } else {
-          _ = take(61)
-        }
-        let negative = take(45)
-        var value = try digits()
-        if take(46) { value += "." + (try digits()) }
-        guard take(34), let n = Double(value), n.isFinite else { throw invalid }
-        threshold = negative ? -n : n
-      } else {
-        threshold = try expression(depth)
-      }
+      (op, threshold) = try criterion(depth)
       if fn != .conditionalCount && take(44) { rhs = try region() }
+    }
+    var fallback: Double?
+    var reverse = false
+    if fn == .xlookup, take(44) {
+      // A literal fallback has no side effects or eager dependencies on a match.
+      let negative = take(45)
+      var literal = try digits()
+      if take(46) { literal += "." + (try digits()) }
+      guard let number = Double(literal), number.isFinite else { throw invalid }
+      fallback = negative ? -number : number
+      if take(44) {
+        guard take(48) else { throw invalid }
+        if take(44) {
+          reverse = take(45)
+          guard take(49) else { throw invalid }
+        }
+      }
     }
     if let rhs, rhs.width != lhs.width || rhs.height != lhs.height { throw invalid }
     if shift != nil || tableOnly { return 0 }
@@ -438,24 +450,16 @@ extension LocalFormula {
     var count = 0
     var matched: Double?
     for offset in 0..<(lhs.width * lhs.height) {
-      let a = try lookup(lhs.address(offset), true)
-      let b = try rhs.map { try lookup($0.address(offset), true) } ?? a
+      let index = reverse ? lhs.width * lhs.height - offset - 1 : offset
+      let a = try lookup(lhs.address(index), true)
+      let b = try rhs.map { try lookup($0.address(index), true) } ?? a
       guard calculating else { continue }
       if fn == .sumProduct {
         total += (a ?? 0) * (b ?? 0)
         continue
       }
       guard let a else { throw Failure.unsupported("Use a numeric lookup or criteria range") }
-      let include: Bool
-      switch op {
-      case "<": include = a < threshold
-      case ">": include = a > threshold
-      case "<=": include = a <= threshold
-      case ">=": include = a >= threshold
-      case "<>": include = a != threshold
-      default: include = a == threshold
-      }
-      if include {
+      if satisfies(a, op, threshold) {
         if fn == .xlookup, matched == nil {
           guard let b else { throw Failure.unsupported("Select a numeric lookup result") }
           matched = b
@@ -469,7 +473,9 @@ extension LocalFormula {
     guard calculating else { return 0 }
     switch fn {
     case .xlookup:
-      guard let matched else { throw Failure.invalid("No exact XLOOKUP match") }
+      guard let matched = matched ?? fallback else {
+        throw Failure.invalid("No exact XLOOKUP match")
+      }
       return matched
     case .conditionalCount: return Double(count)
     case .conditionalAverage:
@@ -507,5 +513,123 @@ extension LocalFormula {
     let date = Date(timeIntervalSince1970: (serial + (serial < 60 ? 1 : 0) - 25569) * 86400)
     return Double(
       calendar.component(fn == .year ? .year : fn == .month ? .month : .day, from: date))
+  }
+}
+
+extension LocalFormula {
+  private mutating func criterion(_ depth: Int) throws -> (String, Double) {
+    var op = "="
+    let threshold: Double
+    if take(34) {
+      if take(60) {
+        op = take(61) ? "<=" : take(62) ? "<>" : "<"
+      } else if take(62) {
+        op = take(61) ? ">=" : ">"
+      } else {
+        _ = take(61)
+      }
+      let negative = take(45)
+      var value = try digits()
+      if take(46) { value += "." + (try digits()) }
+      guard take(34), let n = Double(value), n.isFinite else { throw invalid }
+      threshold = negative ? -n : n
+    } else {
+      threshold = try expression(depth)
+    }
+    return (op, threshold)
+  }
+
+  private func satisfies(_ a: Double, _ op: String, _ threshold: Double) -> Bool {
+    switch op {
+    case "<": return a < threshold
+    case ">": return a > threshold
+    case "<=": return a <= threshold
+    case ">=": return a >= threshold
+    case "<>": return a != threshold
+    default: return a == threshold
+    }
+  }
+
+  private mutating func multiple(_ fn: Authoring.FormulaFunction, _ depth: Int) throws -> Double {
+    var output: Region?
+    if fn != .countIfs {
+      output = try region()
+      guard take(44) else { throw invalid }
+    }
+    var tests = [(Region, String, Double)]()
+    repeat {
+      let range = try region()
+      let shape = output ?? tests.first?.0 ?? range
+      guard tests.count < 16, range.width == shape.width, range.height == shape.height, take(44)
+      else { throw invalid }
+      let (op, threshold) = try criterion(depth)
+      tests.append((range, op, threshold))
+    } while take(44)
+    guard shift == nil, !tableOnly else { return 0 }
+    var sum = 0.0
+    var count = 0
+    let size = tests[0].0
+    for i in 0..<(size.width * size.height) {
+      var include = true
+      // Visit all dependencies even when an earlier predicate excludes this row.
+      for (region, op, threshold) in tests {
+        let n = try lookup(region.address(i), true)
+        guard calculating else { continue }
+        guard let n else { throw Failure.unsupported("Use numeric criteria ranges") }
+        if !satisfies(n, op, threshold) { include = false }
+      }
+      if let output {
+        let n = try lookup(output.address(i), true)
+        guard calculating, include, let n else { continue }
+        sum += n
+      } else if !include {
+        continue
+      }
+      count += 1
+    }
+    guard calculating else { return 0 }
+    if fn == .countIfs { return Double(count) }
+    if fn == .averageIfs {
+      guard count > 0 else { throw Failure.invalid("AVERAGEIFS needs a matching number") }
+      return try checked(sum / Double(count))
+    }
+    return try checked(sum)
+  }
+
+  private mutating func textArgument() throws -> String {
+    if take(34) {
+      var data: [UInt8] = []
+      while i < bytes.count {
+        if take(34) {
+          if take(34) {
+            data.append(34)
+            continue
+          }
+          let value = String(decoding: data, as: UTF8.self)
+          guard value.utf16.count <= 255, !value.contains("\r") else { throw invalid }
+          return value
+        }
+        data.append(next)
+        i += 1
+      }
+      throw invalid
+    }
+    let cell = try reference()
+    _ = try lookup(cell, true)
+    guard calculating, let textAt else { return "" }
+    return try textAt(cell)
+  }
+
+  private mutating func textFunction(_ fn: Authoring.FormulaFunction) throws -> Double {
+    let first = try textArgument()
+    if fn == .length { return Double(first.utf16.count) }
+    guard take(44) else { throw invalid }
+    let value = try textArgument()
+    guard calculating else { return 0 }
+    if first.isEmpty { return 1 }
+    guard let range = value.range(of: first, options: .literal) else {
+      throw Failure.invalid("FIND did not match")
+    }
+    return Double(value[..<range.lowerBound].utf16.count + 1)
   }
 }

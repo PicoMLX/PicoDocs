@@ -74,6 +74,7 @@ extension Authoring {
       xml += "</sheetData>"
       var links = ""
       if sheet.filter == true && sheet.table != true { xml += "<autoFilter ref=\"\(range)\"/>" }
+      xml += try sheet.ruleXML(columns: count)
       if let chart = sheet.chart {
         let plot = try ChartWriter(sheet, chart: chart, theme: t)
         try pkg.addXML("xl/charts/chart\(i).xml", plot.xml())
@@ -123,7 +124,8 @@ extension Authoring {
       <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF\#(theme.ink)"/></patternFill></fill></fills>
       <borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
       <cellXfs count="6">\#(formats)<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>
-      <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>
+      <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+      <dxfs count="1"><dxf><font><b/><color rgb="FF\#(theme.accent)"/></font></dxf></dxfs></styleSheet>
       """#
   }
 }

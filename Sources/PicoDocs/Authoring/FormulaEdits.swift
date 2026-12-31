@@ -412,7 +412,28 @@ private struct FormulaDocument {
     {
       references = try TableReferences(parts, package: package)
     }
-    let snapshot = try book.resolvingStoredFormulas(tables: references, uses1904: uses1904)
+    // Ordinary numeric edits don't decode labels. Only require plain labels
+    // when a text formula actually needs string values for recalculation.
+    let snapshot: A.Workbook
+    do {
+      snapshot = try book.resolvingStoredFormulas(
+        tables: references, uses1904: uses1904, labelsLoaded: false)
+    } catch is FormulaLabelsRequired {
+      let strings = try GridStrings(package, parts: parts).items
+      var budget = 1_000_000
+      for (s, sheet) in package.sheets.enumerated() {
+        guard let data = parts.files[sheet.partPath] else { throw Self.unsupported }
+        var ignored = [Location]()
+        let rows = try Self.read(data,s,sheet.name,&budget,&ignored,shared:strings)
+        for r in rows.indices {
+          for c in rows[r].indices {
+            if case .text = rows[r][c] { book.sheets[s].rows[r][c] = rows[r][c] }
+          }
+        }
+      }
+      snapshot = try book.resolvingStoredFormulas(
+        tables: references, uses1904: uses1904, labelsLoaded: true)
+    }
     var edits: [[Splice]] = Array(repeating: [], count: book.sheets.count)
     for item in locations {
       let a = item.address
