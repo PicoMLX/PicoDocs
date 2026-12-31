@@ -148,8 +148,12 @@ extension Authoring {
   public static func layoutWarnings(_ deck: Presentation, assets: Assets = [:]) throws
     -> [LayoutWarning]
   {
+    layoutWarnings(try canvases(deck, assets))
+  }
+
+  static func layoutWarnings(_ pages: [Canvas]) -> [LayoutWarning] {
     var warnings = [LayoutWarning]()
-    for (s, canvas) in try canvases(deck, assets).enumerated() {
+    for (s, canvas) in pages.enumerated() {
       var placed = [(Int, Frame)]()
       for (i, item) in canvas.items.enumerated() {
         let frame: Frame

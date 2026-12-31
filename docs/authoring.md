@@ -439,3 +439,19 @@ from plain paragraph inspection after editing.
 `contents` prepends a linked snapshot of bookmarked Heading1–Heading3
 paragraphs. Run it last, after the headings are final. It has no generated
 page numbers or auto-updating Word fields.
+
+### Local quality checks
+
+`Authoring.createChecked(request, assets: assets)` returns Office bytes and a
+Codable report. Normal validation still refuses overflowing content. Slide
+warnings cover overlaps, small type and approximate contrast against the
+nearest solid panel or background, before any master or application overrides.
+Contrast uses 3:1 for large text and 4.5:1 for smaller text. This cannot
+measure image backgrounds, font substitution or application rendering.
+
+`qualityReport(in:format:)` checks existing DOCX, XLSX, PPTX and POTX
+packages for missing parts, duplicate relationship IDs, unresolved r:id,
+r:embed and r:link attributes, missing picture descriptions and stale
+numeric worksheet caches. It expects standard Office paths and prefixes.
+Unsupported recalculation emits calculationUnchecked. The report is capped
+at 128 findings and the scan at one million nodes. No network checks occur.
