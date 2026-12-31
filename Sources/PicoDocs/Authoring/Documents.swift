@@ -138,6 +138,11 @@ extension Authoring {
       ConverterResult(sections: sections), blocks: blocks, document: document)
   }
   public enum WordEdit: Codable, Sendable {
+    case richParagraph(paragraph: Int, expected: String, runs: [WordRun])
+    case comment(paragraph: Int, expected: String, author: String, text: String)
+    case footnote(paragraph: Int, expected: String, text: String)
+    case revision(paragraph: Int, expected: String, author: String, text: String)
+    case contents(title: String)
     case style(paragraph: Int, expected: String, style: String)
     case header(expected: String, text: String)
     case footer(expected: String, text: String)
@@ -168,6 +173,8 @@ extension Authoring {
   public static func editWord(_ edit: WordEdit, in data: Data, assets: Assets) throws -> Data {
     var parts = try wordParts(data)
     switch edit {
+    case .richParagraph, .comment, .footnote, .revision, .contents:
+      try parts.wordReview(edit)
     case .style(let number, let expected, let style):
       try parts.setParagraphStyle(number, expected: expected, style: style)
     case .header(let old, let new):

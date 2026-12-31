@@ -424,3 +424,18 @@ them before formulas. These operations work on the Swift model. For XLSX,
 `Sheet.rules` supports decimal input validation and emphasizing cells above
 a threshold using the theme accent. Rules start below the header. Apply
 rules after grid edits. Grid edits reject unsupported reference-bearing rules.
+
+### Word review operations
+
+Use a one-based editable paragraph and its exact expected text for
+`richParagraph`, `comment`, `footnote` and `revision`. Rich replacement keeps
+paragraph properties and replaces the runs explicitly, including optional
+HTTPS hyperlinks. Links are stored without fetching them. Comments attach
+to the whole paragraph and footnotes append a native reference. A revision
+tracks deletion and insertion for a single plain run. These operations
+do not accept or reject existing revisions. Complex targets may disappear
+from plain paragraph inspection after editing.
+
+`contents` prepends a linked snapshot of bookmarked Heading1–Heading3
+paragraphs. Run it last, after the headings are final. It has no generated
+page numbers or auto-updating Word fields.
